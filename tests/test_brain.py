@@ -1,3 +1,4 @@
+import pytest
 from harbor.environments.base import ExecResult
 
 from harness.brain import build_code_intelligence_hints
@@ -13,8 +14,9 @@ class FakeEnvironment:
         return ExecResult(stdout=output, stderr=None, return_code=0)
 
 
-def test_codebrain_lite_reports_stacks_and_degraded_tools() -> None:
-    report = build_code_intelligence_hints(FakeEnvironment(), max_chars=4000)  # type: ignore[arg-type]
+@pytest.mark.asyncio
+async def test_codebrain_lite_reports_stacks_and_degraded_tools() -> None:
+    report = await build_code_intelligence_hints(FakeEnvironment(), max_chars=4000)  # type: ignore[arg-type]
     assert "python" in report.text
     assert "node/typescript" in report.text
     assert "pytest: missing" in report.text

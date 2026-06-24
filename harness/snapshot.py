@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Awaitable
 from dataclasses import dataclass
 
 from harbor.environments.base import BaseEnvironment
@@ -24,11 +25,11 @@ class Snapshot:
     error: str | None = None
 
 
-def build_enhanced_instruction(instruction: str, environment: BaseEnvironment) -> str:
+async def build_enhanced_instruction(instruction: str, environment: BaseEnvironment) -> str:
     """Append additive harness context to the original benchmark instruction."""
     max_chars = int(os.getenv("HARNESS_MAX_SNAPSHOT_CHARS", str(DEFAULT_MAX_SNAPSHOT_CHARS)))
-    env_snapshot = gather_environment_snapshot(environment, max_chars=max_chars)
-    project_snapshot = gather_project_snapshot(environment, max_chars=max_chars)
+    env_snapshot = await gather_environment_snapshot(environment, max_chars=max_chars)
+    project_snapshot = await gather_project_snapshot(environment, max_chars=max_chars)
     task_contract = build_task_contract(instruction)
 
     sections = [
@@ -36,7 +37,7 @@ def build_enhanced_instruction(instruction: str, environment: BaseEnvironment) -
         task_contract,
         env_snapshot.text,
         project_snapshot.text,
-        build_code_intelligence_hints(environment, max_chars=max_chars).text,
+        (await build_code_intelligence_hints(environment, max_chars=max_chars)).text,
         build_completion_policy(instruction).text,
     ]
     return "\n\n".join(section for section in sections if section.strip())
@@ -55,7 +56,7 @@ def build_task_contract(instruction: str) -> str:
     )
 
 
-def gather_environment_snapshot(
+async def gather_environment_snapshot(
     environment: BaseEnvironment,
     *,
     max_chars: int = DEFAULT_MAX_SNAPSHOT_CHARS,
@@ -96,7 +97,7 @@ for tool in rg git make cmake pytest pyright tsc jq sqlite3 curl wget nc ss lsof
 done
 """
     try:
-        result = environment.exec(command, timeout_sec=20)
+        result = await _exec_environment(environment, command, timeout_sec=20)
     except Exception as exc:  # noqa: BLE001 - snapshot must never block the agent.
         return Snapshot(
             text="[Environment Snapshot]\nStatus: unavailable; using normal exploration.",
@@ -119,7 +120,7 @@ done
     return Snapshot(text=truncate_text("\n".join(lines), max_chars, label="environment snapshot"), status="ok")
 
 
-def gather_project_snapshot(
+async def gather_project_snapshot(
     environment: BaseEnvironment,
     *,
     max_chars: int = DEFAULT_MAX_SNAPSHOT_CHARS,
@@ -147,7 +148,7 @@ printf '@@HINTS@@\n'
 [ -f Makefile ] && printf 'make: Makefile present; inspect targets before running broad builds.\n'
 """
     try:
-        result = environment.exec(command, timeout_sec=20)
+        result = await _exec_environment(environment, command, timeout_sec=20)
     except Exception as exc:  # noqa: BLE001
         return Snapshot(
             text="[Project Snapshot]\nStatus: unavailable; inspect project manually.",
@@ -172,6 +173,13 @@ def _combine_exec_output(stdout: str | None, stderr: str | None) -> str:
     if stdout and stderr:
         return stdout + "\n@@STDERR@@\n" + stderr
     return stdout or stderr or ""
+
+
+async def _exec_environment(environment: BaseEnvironment, command: str, *, timeout_sec: int):
+    result = environment.exec(command, timeout_sec=timeout_sec)
+    if isinstance(result, Awaitable):
+        return await result
+    return result
 
 
 def _parse_marker_sections(text: str) -> dict[str, str]:

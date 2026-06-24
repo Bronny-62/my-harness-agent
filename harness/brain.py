@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Awaitable
 from dataclasses import dataclass
 
 from harbor.environments.base import BaseEnvironment
@@ -18,7 +19,7 @@ class BrainReport:
     status: str
 
 
-def build_code_intelligence_hints(
+async def build_code_intelligence_hints(
     environment: BaseEnvironment,
     *,
     max_chars: int = 8_000,
@@ -54,7 +55,7 @@ PY
 fi
 """
     try:
-        result = environment.exec(command, timeout_sec=20)
+        result = await _exec_environment(environment, command, timeout_sec=20)
     except Exception as exc:  # noqa: BLE001 - hints must be optional.
         return BrainReport(
             text=(
@@ -190,3 +191,10 @@ def _parse_marker_sections(text: str) -> dict[str, str]:
         if current is not None:
             sections.setdefault(current, []).append(line)
     return {key: "\n".join(value).strip() for key, value in sections.items()}
+
+
+async def _exec_environment(environment: BaseEnvironment, command: str, *, timeout_sec: int):
+    result = environment.exec(command, timeout_sec=timeout_sec)
+    if isinstance(result, Awaitable):
+        return await result
+    return result

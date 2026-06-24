@@ -27,7 +27,7 @@ class AgentHarness(Terminus2):
         context: AgentContext,
     ) -> None:
         """Inject harness context, then delegate execution to Terminus-2."""
-        enhanced_instruction = build_enhanced_instruction(instruction, environment)
+        enhanced_instruction = await build_enhanced_instruction(instruction, environment)
         tracer = PersistentTracer.from_env(instruction=instruction)
         tracer.write_snapshot(enhanced_instruction)
 
