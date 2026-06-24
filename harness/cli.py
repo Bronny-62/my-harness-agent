@@ -12,6 +12,8 @@ import typer
 from dotenv import load_dotenv
 from rich.console import Console
 
+from harness.model_config import safe_model_config_summary
+
 console = Console()
 app = typer.Typer(
     add_completion=False,
@@ -67,6 +69,8 @@ def run(
 
     for command in commands:
         console.print("[bold cyan]$[/bold cyan] " + " ".join(command))
+
+    _print_model_summary()
 
     if dry_run:
         return
@@ -140,6 +144,15 @@ def _require_key() -> None:
     if "claude" in model.lower() and not os.getenv("ANTHROPIC_API_KEY"):
         console.print("[red]Missing ANTHROPIC_API_KEY for Anthropic model.[/red]")
         raise typer.Exit(2)
+
+
+def _print_model_summary() -> None:
+    model = os.getenv("HARBOR_MODEL", "zai/glm-5.2")
+    summary = safe_model_config_summary(model, api_base=os.getenv("ZAI_API_BASE"))
+    console.print(
+        "[dim]model={model} endpoint_type={endpoint_type} max_tokens={max_tokens} "
+        "reasoning={reasoning_effort}[/dim]".format(**summary)
+    )
 
 
 if __name__ == "__main__":

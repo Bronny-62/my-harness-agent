@@ -7,8 +7,11 @@ from copy import deepcopy
 from typing import Any
 
 GLM_5_2_MODEL_NAMES = {"zai/glm-5.2", "glm-5.2"}
-DEFAULT_GLM_5_2_CALL_MAX_TOKENS = 65_536
+DEFAULT_ZAI_API_BASE = "https://open.bigmodel.cn/api/coding/paas/v4"
+DEFAULT_GLM_5_2_CALL_MAX_TOKENS = 4_096
 DEFAULT_GLM_5_2_REASONING_EFFORT = "none"
+DEFAULT_REVIEW_REASONING_EFFORT = "high"
+DEFAULT_FIX_REASONING_EFFORT = "medium"
 REASONING_EFFORT_VALUES = {"max", "xhigh", "high", "medium", "low", "minimal", "none"}
 
 GLM_5_2_MODEL_INFO: dict[str, Any] = {
@@ -38,12 +41,49 @@ def default_llm_call_kwargs(model_name: str | None) -> dict[str, Any]:
     }
 
 
+def review_llm_call_kwargs(model_name: str | None) -> dict[str, Any]:
+    """Return a slightly deeper reasoning profile for self-review."""
+    kwargs = default_llm_call_kwargs(model_name)
+    if model_name in GLM_5_2_MODEL_NAMES:
+        kwargs["reasoning_effort"] = _reasoning_env(
+            "HARNESS_REVIEW_REASONING_EFFORT",
+            DEFAULT_REVIEW_REASONING_EFFORT,
+        )
+    return kwargs
+
+
+def fix_llm_call_kwargs(model_name: str | None, *, severity: str = "medium") -> dict[str, Any]:
+    """Return fix-agent call kwargs tuned to the review issue severity."""
+    kwargs = default_llm_call_kwargs(model_name)
+    if model_name in GLM_5_2_MODEL_NAMES:
+        default = "high" if severity == "high" else DEFAULT_FIX_REASONING_EFFORT
+        kwargs["reasoning_effort"] = _reasoning_env("HARNESS_FIX_REASONING_EFFORT", default)
+    return kwargs
+
+
 def default_reasoning_effort(model_name: str | None) -> str | None:
     """Return a runtime reasoning effort tuned for benchmark agent loops."""
     if model_name not in GLM_5_2_MODEL_NAMES:
         return None
-    configured = os.getenv("HARNESS_REASONING_EFFORT", DEFAULT_GLM_5_2_REASONING_EFFORT)
-    return configured if configured in REASONING_EFFORT_VALUES else DEFAULT_GLM_5_2_REASONING_EFFORT
+    return _reasoning_env("HARNESS_REASONING_EFFORT", DEFAULT_GLM_5_2_REASONING_EFFORT)
+
+
+def resolved_zai_api_base(api_base: str | None = None) -> str:
+    """Resolve the single supported Z.AI endpoint knob for the harness."""
+    return api_base or os.getenv("ZAI_API_BASE") or DEFAULT_ZAI_API_BASE
+
+
+def safe_model_config_summary(model_name: str | None, *, api_base: str | None = None) -> dict[str, Any]:
+    """Return non-secret runtime model settings for logs or CLI display."""
+    call_kwargs = default_llm_call_kwargs(model_name)
+    return {
+        "model": model_name,
+        "endpoint": resolved_zai_api_base(api_base) if model_name in GLM_5_2_MODEL_NAMES else api_base,
+        "endpoint_type": _endpoint_type(resolved_zai_api_base(api_base)),
+        "max_tokens": call_kwargs.get("max_tokens"),
+        "reasoning_effort": call_kwargs.get("reasoning_effort"),
+        "model_info": default_model_info(model_name),
+    }
 
 
 def _positive_int_env(name: str, default: int) -> int:
@@ -55,3 +95,18 @@ def _positive_int_env(name: str, default: int) -> int:
     except ValueError:
         return default
     return parsed if parsed > 0 else default
+
+
+def _reasoning_env(name: str, default: str) -> str:
+    configured = os.getenv(name, default)
+    return configured if configured in REASONING_EFFORT_VALUES else default
+
+
+def _endpoint_type(api_base: str | None) -> str:
+    if not api_base:
+        return "unset"
+    if "/coding/" in api_base:
+        return "zai-coding"
+    if "bigmodel.cn" in api_base:
+        return "zai-general"
+    return "custom"

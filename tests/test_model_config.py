@@ -2,10 +2,14 @@ from agent import AgentHarness
 from harness.model_config import (
     DEFAULT_GLM_5_2_CALL_MAX_TOKENS,
     DEFAULT_GLM_5_2_REASONING_EFFORT,
+    DEFAULT_ZAI_API_BASE,
     GLM_5_2_MODEL_INFO,
     default_llm_call_kwargs,
     default_model_info,
     default_reasoning_effort,
+    resolved_zai_api_base,
+    review_llm_call_kwargs,
+    safe_model_config_summary,
 )
 
 
@@ -15,7 +19,9 @@ def test_glm_model_info_is_available() -> None:
     assert info is not GLM_5_2_MODEL_INFO
 
 
-def test_agent_injects_glm_model_info(tmp_path) -> None:
+def test_agent_injects_glm_model_info(tmp_path, monkeypatch) -> None:
+    monkeypatch.delenv("HARNESS_LLM_MAX_TOKENS", raising=False)
+    monkeypatch.delenv("HARNESS_REASONING_EFFORT", raising=False)
     agent = AgentHarness(logs_dir=tmp_path, model_name="zai/glm-5.2")
     assert agent._llm.get_model_context_limit() == 1_000_000  # noqa: SLF001
     assert agent._llm.get_model_output_limit() == 131_072  # noqa: SLF001
@@ -40,10 +46,11 @@ def test_agent_preserves_explicit_model_info(tmp_path) -> None:
 
 
 def test_glm_call_limit_is_available_and_configurable(monkeypatch) -> None:
-    assert DEFAULT_GLM_5_2_CALL_MAX_TOKENS == 65_536
+    monkeypatch.delenv("HARNESS_LLM_MAX_TOKENS", raising=False)
+    assert DEFAULT_GLM_5_2_CALL_MAX_TOKENS == 4096
     assert default_llm_call_kwargs("zai/glm-5.2")["max_tokens"] == DEFAULT_GLM_5_2_CALL_MAX_TOKENS
-    monkeypatch.setenv("HARNESS_LLM_MAX_TOKENS", "4096")
-    assert default_llm_call_kwargs("zai/glm-5.2")["max_tokens"] == 4096
+    monkeypatch.setenv("HARNESS_LLM_MAX_TOKENS", "8192")
+    assert default_llm_call_kwargs("zai/glm-5.2")["max_tokens"] == 8192
     assert default_llm_call_kwargs("openai/gpt-5") == {}
 
 
@@ -57,9 +64,32 @@ def test_agent_preserves_explicit_llm_call_kwargs(tmp_path) -> None:
 
 
 def test_glm_reasoning_effort_is_configurable(monkeypatch) -> None:
+    monkeypatch.delenv("HARNESS_REASONING_EFFORT", raising=False)
     assert default_reasoning_effort("zai/glm-5.2") == DEFAULT_GLM_5_2_REASONING_EFFORT
     monkeypatch.setenv("HARNESS_REASONING_EFFORT", "high")
     assert default_reasoning_effort("zai/glm-5.2") == "high"
     monkeypatch.setenv("HARNESS_REASONING_EFFORT", "invalid")
     assert default_reasoning_effort("zai/glm-5.2") == DEFAULT_GLM_5_2_REASONING_EFFORT
     assert default_reasoning_effort("openai/gpt-5") is None
+
+
+def test_zai_api_base_uses_single_coding_endpoint_knob(monkeypatch) -> None:
+    monkeypatch.delenv("ZAI_API_BASE", raising=False)
+    monkeypatch.setenv("ZAI_CODING_API_BASE", "https://example.invalid/old")
+    assert resolved_zai_api_base() == DEFAULT_ZAI_API_BASE
+
+    monkeypatch.setenv("ZAI_API_BASE", "https://example.invalid/custom")
+    assert resolved_zai_api_base() == "https://example.invalid/custom"
+
+
+def test_safe_model_config_summary_is_non_secret(monkeypatch) -> None:
+    monkeypatch.setenv("ZAI_API_KEY", "secret-value")
+    monkeypatch.delenv("HARNESS_LLM_MAX_TOKENS", raising=False)
+    summary = safe_model_config_summary("zai/glm-5.2")
+    assert summary["endpoint_type"] == "zai-coding"
+    assert summary["max_tokens"] == DEFAULT_GLM_5_2_CALL_MAX_TOKENS
+    assert "secret-value" not in str(summary)
+
+
+def test_review_reasoning_uses_deeper_default() -> None:
+    assert review_llm_call_kwargs("zai/glm-5.2")["reasoning_effort"] == "high"

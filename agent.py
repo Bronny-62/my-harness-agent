@@ -15,6 +15,7 @@ from harness.fix import FixRunResult, FixSubagentRunner
 from harness.model_config import (
     default_llm_call_kwargs,
     default_model_info,
+    resolved_zai_api_base,
 )
 from harness.review import review_task_trace
 from harness.snapshot import build_enhanced_instruction
@@ -36,7 +37,7 @@ class AgentHarness(Terminus2):
         **kwargs: Any,
     ) -> None:
         resolved_model_info = model_info or default_model_info(model_name)
-        resolved_api_base = api_base or os.getenv("ZAI_API_BASE") or None
+        resolved_api_base = resolved_zai_api_base(api_base)
         if kwargs.get("llm_call_kwargs") is None:
             default_call_kwargs = default_llm_call_kwargs(model_name)
             if default_call_kwargs:
