@@ -45,7 +45,7 @@ output, and Z.AI's published input/cache-read/output token costs. The runtime
 still uses the Terminus-2 + LiteLLM call chain. Runtime calls are additionally
 bounded by `HARNESS_LLM_MAX_TOKENS=4096` by default so GLM reasoning cannot
 consume the full official output cap during one turn. `HARNESS_REASONING_EFFORT`
-defaults to `minimal` for responsive benchmark agent turns; set it to `high` or
+defaults to `none` for responsive benchmark agent turns; set it to `high` or
 `max` if you want deeper GLM thinking.
 
 Smoke test the Harbor import path:
