@@ -23,10 +23,10 @@ def harness_session_id(
 def apply_litellm_session_id(agent: object, session_id: str) -> None:
     """Set Terminus-2 and its LiteLLM backend to the same session id when possible."""
     if hasattr(agent, "_session_id"):
-        setattr(agent, "_session_id", session_id)
+        agent._session_id = session_id  # type: ignore[attr-defined]
     llm = getattr(agent, "_llm", None)
     if llm is not None and hasattr(llm, "_session_id"):
-        setattr(llm, "_session_id", session_id)
+        llm._session_id = session_id  # type: ignore[attr-defined]
 
 
 def _segment(value: str) -> str:

@@ -10,8 +10,8 @@ from pathlib import Path
 from typing import Any
 
 from harness.guard import GuardFinding, scan_guard_findings
-from harness.precheck import PrecheckSuggestion, build_precheck_suggestions
-from harness.reasoning import TaskType, classify_task_type
+from harness.precheck import build_precheck_suggestions
+from harness.reasoning import classify_task_type
 from harness.report import read_jsonl, write_json, write_markdown
 from harness.text import truncate_text
 

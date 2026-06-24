@@ -13,16 +13,16 @@ from harbor.agents.terminus_2.terminus_2 import Chat, Step
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 
+from harness.evidence import write_evidence_packet
 from harness.fix import FixRunResult, FixSubagentRunner
 from harness.model_config import (
     default_llm_call_kwargs,
     default_model_info,
     resolved_zai_api_base,
 )
-from harness.evidence import write_evidence_packet
 from harness.prompts import render_user_prompt, split_terminus_prompt_template
-from harness.review import review_task_trace_with_agent
 from harness.reasoning import reasoning_policy_for_instruction
+from harness.review import review_task_trace_with_agent
 from harness.session import apply_litellm_session_id, harness_session_id
 from harness.snapshot import build_enhanced_instruction
 from harness.tracer import PersistentTracer
