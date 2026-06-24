@@ -25,6 +25,7 @@ async def build_code_intelligence_hints(
     *,
     max_chars: int = 8_000,
     lsp_install: LspToolInstallResult | None = None,
+    detailed_lsp_guidance: bool = True,
 ) -> BrainReport:
     """Describe code search and validation affordances without running heavy checks."""
     command = r"""
@@ -103,16 +104,24 @@ fi
         "Detected stacks: " + (", ".join(stacks) if stacks else "unknown"),
         "Search workflow:",
         *[f"- {item}" for item in search],
-        lsp_tool_guidance(lsp_install),
+        _lsp_guidance(lsp_install, detailed=detailed_lsp_guidance),
         "Validation workflow:",
         *[f"- {item}" for item in validation],
-        "Tool status:",
-        *[f"- {name}: {state}" for name, state in sorted(tools.items())],
     ]
     if scripts:
         lines.extend(["Package scripts:", *[f"- {script}" for script in scripts[:20]]])
 
     return BrainReport(text=truncate_text("\n".join(lines), max_chars, label="code hints"), status="ok")
+
+
+def _lsp_guidance(install_result: LspToolInstallResult | None, *, detailed: bool) -> str:
+    if detailed:
+        return lsp_tool_guidance(install_result)
+    status = install_result.status if install_result else "unknown"
+    return (
+        "LSP tool guidance:\n"
+        f"- `harness-lsp` is available for complex code navigation when needed (status: {status})."
+    )
 
 
 def _detect_stacks(markers: list[str]) -> list[str]:
@@ -201,7 +210,7 @@ def _suggest_validation(
     if not suggestions:
         suggestions.append("No standard project markers found; derive validation from task files and verifier clues.")
 
-    suggestions.append("Before completion, gather artifact/state evidence plus the narrowest available validation evidence.")
+        suggestions.append("Gather task-matched artifact/state evidence plus the narrowest useful validation.")
     return suggestions
 
 

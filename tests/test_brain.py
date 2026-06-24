@@ -21,5 +21,15 @@ async def test_codebrain_lite_reports_stacks_and_degraded_tools() -> None:
     assert "node/typescript" in report.text
     assert "container/service" in report.text
     assert "Project root: /app/repo" in report.text
-    assert "pytest: missing" in report.text
     assert "npm script: test" in report.text
+
+
+@pytest.mark.asyncio
+async def test_codebrain_can_use_concise_lsp_guidance() -> None:
+    report = await build_code_intelligence_hints(  # type: ignore[arg-type]
+        FakeEnvironment(),
+        max_chars=4000,
+        detailed_lsp_guidance=False,
+    )
+    assert "Available commands:" not in report.text
+    assert "`harness-lsp` is available" in report.text
