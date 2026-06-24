@@ -1,15 +1,137 @@
 # my-harness-agent
 
-Private take-home project for designing and evaluating an Agent Harness on
-Terminal-Bench 2.0.
+Python-only enhanced Meta-Harness for Terminal-Bench 2.0.
 
-## Goal
+The agent keeps Harbor Terminus-2 as the runtime kernel and adds an additive
+harness policy layer:
 
-Build an enhanced Meta-Harness-style agent:
+- Environment Snapshot and Project Snapshot context orchestration.
+- CodeBrain-lite diagnostics for stack detection and validation hints.
+- Persistent tracer logs under `logs/tracer/`.
+- Offline review reports and change-manifest proposals.
+- Completion and recovery policy injected into the task prompt.
 
-- Terminus-2 as the runtime kernel.
-- TypeScript policy layer for harness strategy.
-- Environment and project snapshots for context orchestration.
-- Non-intrusive tracing plus post-run review/fix analysis.
-- Code-intelligence helpers inspired by CodeBrain.
+## Quickstart
 
+Prerequisites:
+
+- `uv`
+- Docker
+- tmux
+- Python 3.13 managed by `uv`
+
+Install dependencies:
+
+```bash
+uv sync
+```
+
+Configure secrets:
+
+```bash
+cp .env.example .env
+```
+
+Edit `.env` and fill:
+
+```dotenv
+ZAI_API_KEY=your_key_here
+HARBOR_MODEL=zai/glm-5.2
+```
+
+Smoke test the Harbor import path:
+
+```bash
+uv run python scripts/smoke_import.py
+```
+
+Dry-run one task:
+
+```bash
+uv run harness-eval --task-name fix-git --dry-run
+```
+
+Run the required mixed 10-task evaluation:
+
+```bash
+uv run harness-eval --preset mixed10
+```
+
+Direct Harbor command:
+
+```bash
+uv run harbor run \
+  --dataset terminal-bench@2.0 \
+  --agent-import-path agent:AgentHarness \
+  --model "$HARBOR_MODEL" \
+  --env docker
+```
+
+## Evaluation Preset
+
+`mixed10` runs:
+
+```text
+fix-git
+overfull-hbox
+build-cython-ext
+nginx-request-logging
+sqlite-db-truncate
+pypi-server
+break-filter-js-from-html
+configure-git-webserver
+fix-code-vulnerability
+cancel-async-tasks
+```
+
+The CLI runs tasks sequentially so each task gets a stable `HARNESS_TASK_NAME`
+and tracer directory.
+
+## Logs
+
+Generated files are ignored by git:
+
+- Harbor jobs: `jobs/terminal-bench/`
+- Tracer logs: `logs/tracer/<run_id>/<task_name>/`
+- Review reports: `logs/review/<run_id>/`
+
+Tracer files include:
+
+- `snapshot.md`
+- `trace.jsonl`
+- `commands.jsonl`
+- `summary.md`
+- `files_changed.txt`
+- `raw/` for large raw trajectory fields
+
+## Development
+
+Run tests:
+
+```bash
+uv run pytest
+```
+
+Run static import/compile checks:
+
+```bash
+uv run python scripts/smoke_import.py
+uv run python -m compileall agent.py harness scripts
+```
+
+Commit convention:
+
+```text
+init: configure python project dependencies
+feat: add environment and project snapshots
+fix: handle truncation edge case
+test: cover snapshot brain tracer and completion
+docs: add runbook design doc and vibe coding log template
+```
+
+## Design Docs
+
+- [Design](docs/DESIGN.md)
+- [Evaluation Results Template](docs/EVALUATION_RESULTS_TEMPLATE.md)
+- [Failure Analysis Template](docs/FAILURE_ANALYSIS_TEMPLATE.md)
+- [Vibe Coding Log Template](docs/VIBE_CODING_LOG_TEMPLATE.md)
