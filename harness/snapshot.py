@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from harbor.environments.base import BaseEnvironment
 
 from harness.brain import build_code_intelligence_hints
+from harness.completion import build_completion_policy
 from harness.text import truncate_text
 
 DEFAULT_MAX_SNAPSHOT_CHARS = 12_000
@@ -36,6 +37,7 @@ def build_enhanced_instruction(instruction: str, environment: BaseEnvironment) -
         env_snapshot.text,
         project_snapshot.text,
         build_code_intelligence_hints(environment, max_chars=max_chars).text,
+        build_completion_policy(instruction).text,
     ]
     return "\n\n".join(section for section in sections if section.strip())
 
