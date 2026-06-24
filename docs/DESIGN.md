@@ -54,6 +54,10 @@ Terminus-2 behavior.
   `zai/glm-5.2` when the caller has not supplied one, preserving the
   Terminus-2 + LiteLLM runtime while avoiding unknown-model context/cost
   fallbacks.
+- **Main-call timeout fallback**: main agent LLM calls are bounded by
+  `HARNESS_MAIN_LLM_TIMEOUT_SEC` (default 180s). If a call times out, Harness
+  records `main_llm_timeout`, retries once with a lower fallback reasoning
+  effort, and preserves the 65536 output budget.
 
 ## Prompt Sections
 

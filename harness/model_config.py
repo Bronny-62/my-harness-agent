@@ -14,6 +14,8 @@ DEFAULT_GLM_5_2_CALL_MAX_TOKENS = 65_536
 DEFAULT_GLM_5_2_REASONING_EFFORT = "high"
 DEFAULT_REVIEW_REASONING_EFFORT = "high"
 DEFAULT_FIX_REASONING_EFFORT = "medium"
+DEFAULT_MAIN_LLM_TIMEOUT_SEC = 180.0
+DEFAULT_TIMEOUT_FALLBACK_REASONING_EFFORT = "medium"
 REASONING_EFFORT_VALUES = {"max", "xhigh", "high", "medium", "low", "minimal", "none"}
 
 GLM_5_2_MODEL_INFO: dict[str, Any] = {
@@ -43,6 +45,7 @@ def default_llm_call_kwargs(model_name: str | None, *, instruction: str | None =
             model_name,
             default=policy.main_reasoning_effort,
         ),
+        "timeout": main_llm_timeout_sec(),
         "allowed_openai_params": ["reasoning_effort"],
     }
 
@@ -85,6 +88,23 @@ def default_reasoning_effort(
     return _reasoning_env("HARNESS_REASONING_EFFORT", default)
 
 
+def main_llm_timeout_sec() -> float:
+    """Return the per-interaction main agent timeout."""
+    return _positive_float_env("HARNESS_MAIN_LLM_TIMEOUT_SEC", DEFAULT_MAIN_LLM_TIMEOUT_SEC)
+
+
+def timeout_fallback_llm_call_kwargs(model_name: str | None, current: dict[str, Any]) -> dict[str, Any]:
+    """Return a bounded fallback profile for a timed-out main LLM call."""
+    fallback = dict(current)
+    if model_name in GLM_5_2_MODEL_NAMES:
+        fallback["reasoning_effort"] = _reasoning_env(
+            "HARNESS_TIMEOUT_FALLBACK_REASONING_EFFORT",
+            DEFAULT_TIMEOUT_FALLBACK_REASONING_EFFORT,
+        )
+        fallback["timeout"] = main_llm_timeout_sec()
+    return fallback
+
+
 def resolved_zai_api_base(api_base: str | None = None) -> str:
     """Resolve the single supported Z.AI endpoint knob for the harness."""
     return api_base or os.getenv("ZAI_API_BASE") or DEFAULT_ZAI_API_BASE
@@ -99,6 +119,7 @@ def safe_model_config_summary(model_name: str | None, *, api_base: str | None = 
         "endpoint_type": _endpoint_type(resolved_zai_api_base(api_base)),
         "max_tokens": call_kwargs.get("max_tokens"),
         "reasoning_effort": call_kwargs.get("reasoning_effort"),
+        "timeout": call_kwargs.get("timeout"),
         "model_info": default_model_info(model_name),
     }
 
@@ -109,6 +130,17 @@ def _positive_int_env(name: str, default: int) -> int:
         return default
     try:
         parsed = int(value)
+    except ValueError:
+        return default
+    return parsed if parsed > 0 else default
+
+
+def _positive_float_env(name: str, default: float) -> float:
+    value = os.getenv(name)
+    if not value:
+        return default
+    try:
+        parsed = float(value)
     except ValueError:
         return default
     return parsed if parsed > 0 else default

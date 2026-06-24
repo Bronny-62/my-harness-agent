@@ -86,6 +86,7 @@ Decision Gate
 | `agent.py` | Harbor agent 入口，定义 `AgentHarness`，串联 prompt 拆分、主 agent、tracer、review-fix loop。 |
 | `harness/model_config.py` | 为 `zai/glm-5.2` 注入 LiteLLM `model_info`，默认使用 `ZAI_API_BASE=https://open.bigmodel.cn/api/coding/paas/v4` 和 `HARNESS_LLM_MAX_TOKENS=65536`。 |
 | `harness/reasoning.py` | 基于任务类型和 horizon 生成 adaptive reasoning、snapshot 长度、LSP 详细注入和 fix budget 策略；主 agent 默认不再是 `reasoning_effort=none`。 |
+| `agent.py` | 在主 LLM call 外层加入 `HARNESS_MAIN_LLM_TIMEOUT_SEC=180` 保护；首轮/任意主调用超时后记录 runtime event，并用 fallback reasoning profile 重试一次。 |
 | `harness/prompts.py` | 将 Terminus-2 稳定行为规范放入 system role，将任务、snapshot 和 terminal state 放入 user role。 |
 | `harness/snapshot.py` | 生成精简 Task Contract、Environment Snapshot、Project Snapshot，并安装 sandbox 内 `harness-lsp` helper。 |
 | `harness/brain.py` | CodeBrain-lite，输出项目栈识别、搜索建议、任务相关验证入口建议；仅在代码/复杂工程任务详细注入 LSP tool 使用说明。 |
@@ -118,6 +119,10 @@ split system/user prompt
   |
   v
 调用 Terminus-2 主 agent 执行任务
+  |
+  +--> main LLM call timeout
+         -> runtime_events.jsonl 记录 main_llm_timeout
+         -> reasoning fallback 到 medium，再重试一次
   |
   v
 主 agent candidate completion

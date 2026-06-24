@@ -51,7 +51,11 @@ default output budget while staying below the 131072 maximum.
 `HARNESS_REASONING_EFFORT` defaults to adaptive GLM-5.2 policy: main agent uses
 `high` by default and escalates long-horizon or high-risk tasks to `max`. Review
 uses `high`/`max`; fix uses `medium`/`high` based on issue severity and task
-risk.
+risk. Main agent LLM calls are bounded by
+`HARNESS_MAIN_LLM_TIMEOUT_SEC=180` by default. If a main call times out, Harness
+records a runtime event and retries once with
+`HARNESS_TIMEOUT_FALLBACK_REASONING_EFFORT=medium` while keeping
+`HARNESS_LLM_MAX_TOKENS=65536`.
 
 Smoke test the Harbor import path:
 

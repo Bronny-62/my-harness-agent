@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 from datetime import UTC, datetime
 from pathlib import Path
@@ -18,7 +19,9 @@ from harness.fix import FixRunResult, FixSubagentRunner
 from harness.model_config import (
     default_llm_call_kwargs,
     default_model_info,
+    main_llm_timeout_sec,
     resolved_zai_api_base,
+    timeout_fallback_llm_call_kwargs,
 )
 from harness.prompts import render_user_prompt, split_terminus_prompt_template
 from harness.reasoning import reasoning_policy_for_instruction
@@ -46,6 +49,7 @@ class AgentHarness(Terminus2):
         resolved_api_base = resolved_zai_api_base(api_base)
         self._harness_owns_llm_call_kwargs = kwargs.get("llm_call_kwargs") is None
         self._harness_owns_session_id = kwargs.get("session_id") is None
+        self._harness_runtime_events: list[dict[str, Any]] = []
         if self._harness_owns_llm_call_kwargs:
             default_call_kwargs = default_llm_call_kwargs(model_name)
             if default_call_kwargs:
@@ -180,6 +184,56 @@ class AgentHarness(Terminus2):
             original_instruction=original_instruction,
         )
 
+    async def _query_llm(
+        self,
+        chat: Chat,
+        prompt: str,
+        original_instruction: str = "",
+        session: Any = None,
+    ) -> Any:
+        timeout_sec = main_llm_timeout_sec()
+        try:
+            return await asyncio.wait_for(
+                super()._query_llm(chat, prompt, original_instruction, session),
+                timeout=timeout_sec,
+            )
+        except TimeoutError:
+            self._harness_runtime_events.append(
+                {
+                    "event_type": "main_llm_timeout",
+                    "message": f"Main LLM call exceeded {timeout_sec:.1f}s before producing a response.",
+                    "data": {
+                        "timeout_sec": timeout_sec,
+                        "reasoning_effort": self._llm_call_kwargs.get("reasoning_effort"),
+                    },
+                }
+            )
+            if not self._harness_owns_llm_call_kwargs:
+                raise
+            original_kwargs = dict(self._llm_call_kwargs)
+            self._llm_call_kwargs = timeout_fallback_llm_call_kwargs(
+                self._model_name,
+                self._llm_call_kwargs,
+            )
+            self._harness_runtime_events.append(
+                {
+                    "event_type": "main_llm_timeout_fallback",
+                    "message": "Retrying timed-out main LLM call with fallback reasoning profile.",
+                    "data": {
+                        "from_reasoning_effort": original_kwargs.get("reasoning_effort"),
+                        "to_reasoning_effort": self._llm_call_kwargs.get("reasoning_effort"),
+                        "timeout_sec": self._llm_call_kwargs.get("timeout"),
+                    },
+                }
+            )
+            try:
+                return await asyncio.wait_for(
+                    super()._query_llm(chat, prompt, original_instruction, session),
+                    timeout=main_llm_timeout_sec(),
+                )
+            finally:
+                self._llm_call_kwargs = original_kwargs
+
     async def _finalize_trace(
         self,
         tracer: PersistentTracer,
@@ -192,6 +246,12 @@ class AgentHarness(Terminus2):
         await tracer.write_workspace_manifest(environment)
         tracer.write_trajectory(getattr(self, "_trajectory_steps", []))
         write_evidence_packet(tracer.paths.root)
+        for event in self._harness_runtime_events:
+            tracer.write_runtime_event(
+                event_type=str(event["event_type"]),
+                message=str(event["message"]),
+                data=dict(event.get("data") or {}),
+            )
         tracer.write_summary(status=status, context=context, error=error)
 
     async def _review_and_fix_if_needed(

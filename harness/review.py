@@ -154,16 +154,18 @@ async def review_task_trace_with_agent(
     )
     try:
         timeout_sec = _positive_float_env("HARNESS_REVIEW_TIMEOUT_SEC", DEFAULT_REVIEW_TIMEOUT_SEC)
+        call_kwargs = review_llm_call_kwargs(
+            model_name,
+            instruction=_evidence_task_summary(task_dir),
+        )
+        call_kwargs.pop("timeout", None)
         response = await asyncio.wait_for(
             llm.call(
                 prompt=prompt,
                 message_history=history,
                 response_format=_review_response_schema(),
                 timeout=timeout_sec,
-                **review_llm_call_kwargs(
-                    model_name,
-                    instruction=_evidence_task_summary(task_dir),
-                ),
+                **call_kwargs,
             ),
             timeout=timeout_sec + 5,
         )

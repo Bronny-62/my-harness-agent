@@ -2,6 +2,7 @@ from agent import AgentHarness
 from harness.model_config import (
     DEFAULT_GLM_5_2_CALL_MAX_TOKENS,
     DEFAULT_GLM_5_2_REASONING_EFFORT,
+    DEFAULT_MAIN_LLM_TIMEOUT_SEC,
     DEFAULT_ZAI_API_BASE,
     GLM_5_2_MODEL_INFO,
     default_llm_call_kwargs,
@@ -10,6 +11,7 @@ from harness.model_config import (
     resolved_zai_api_base,
     review_llm_call_kwargs,
     safe_model_config_summary,
+    timeout_fallback_llm_call_kwargs,
 )
 
 
@@ -27,6 +29,7 @@ def test_agent_injects_glm_model_info(tmp_path, monkeypatch) -> None:
     assert agent._llm.get_model_output_limit() == 131_072  # noqa: SLF001
     assert agent._llm_call_kwargs["max_tokens"] == DEFAULT_GLM_5_2_CALL_MAX_TOKENS  # noqa: SLF001
     assert agent._llm_call_kwargs["reasoning_effort"] == DEFAULT_GLM_5_2_REASONING_EFFORT  # noqa: SLF001
+    assert agent._llm_call_kwargs["timeout"] == DEFAULT_MAIN_LLM_TIMEOUT_SEC  # noqa: SLF001
     assert agent._llm_call_kwargs["allowed_openai_params"] == ["reasoning_effort"]  # noqa: SLF001
     assert DEFAULT_GLM_5_2_REASONING_EFFORT != "none"
 
@@ -63,6 +66,21 @@ def test_glm_long_horizon_reasoning_can_escalate(monkeypatch) -> None:
     )
     assert kwargs["max_tokens"] == DEFAULT_GLM_5_2_CALL_MAX_TOKENS
     assert kwargs["reasoning_effort"] == "max"
+
+
+def test_glm_main_timeout_is_configurable(monkeypatch) -> None:
+    monkeypatch.setenv("HARNESS_MAIN_LLM_TIMEOUT_SEC", "12.5")
+    assert default_llm_call_kwargs("zai/glm-5.2")["timeout"] == 12.5
+
+
+def test_timeout_fallback_lowers_reasoning(monkeypatch) -> None:
+    monkeypatch.delenv("HARNESS_TIMEOUT_FALLBACK_REASONING_EFFORT", raising=False)
+    fallback = timeout_fallback_llm_call_kwargs(
+        "zai/glm-5.2",
+        {"max_tokens": 65536, "reasoning_effort": "high", "timeout": 180.0},
+    )
+    assert fallback["reasoning_effort"] == "medium"
+    assert fallback["max_tokens"] == 65536
 
 
 def test_agent_preserves_explicit_llm_call_kwargs(tmp_path) -> None:
