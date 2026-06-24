@@ -24,6 +24,7 @@ RAW_CHARS_THRESHOLD = 8_000
 @dataclass(frozen=True)
 class TracePaths:
     root: Path
+    prompts: Path
     raw: Path
     trace_jsonl: Path
     commands_jsonl: Path
@@ -42,6 +43,7 @@ class PersistentTracer:
         self.task_name = task_name
         self.paths = TracePaths(
             root=root,
+            prompts=root / "prompts",
             raw=root / "raw",
             trace_jsonl=root / "trace.jsonl",
             commands_jsonl=root / "commands.jsonl",
@@ -50,6 +52,7 @@ class PersistentTracer:
             files_changed_txt=root / "files_changed.txt",
             workspace_manifest_md=root / "workspace_manifest.md",
         )
+        self.paths.prompts.mkdir(parents=True, exist_ok=True)
         self.paths.raw.mkdir(parents=True, exist_ok=True)
 
     @classmethod
@@ -62,6 +65,13 @@ class PersistentTracer:
     def write_snapshot(self, enhanced_instruction: str) -> None:
         self.paths.root.mkdir(parents=True, exist_ok=True)
         self.paths.snapshot_md.write_text(enhanced_instruction, encoding="utf-8")
+
+    def write_prompts(self, *, system_prompt: str, user_prompt: str) -> None:
+        self.paths.prompts.mkdir(parents=True, exist_ok=True)
+        (self.paths.prompts / "system.md").write_text(system_prompt.rstrip() + "\n", encoding="utf-8")
+        (self.paths.prompts / "user.md").write_text(user_prompt.rstrip() + "\n", encoding="utf-8")
+        # Compatibility for the current review reader; trace v2 treats prompts/user.md as canonical.
+        self.paths.snapshot_md.write_text(user_prompt.rstrip() + "\n", encoding="utf-8")
 
     def write_trajectory(self, steps: list[Any]) -> None:
         self.paths.root.mkdir(parents=True, exist_ok=True)

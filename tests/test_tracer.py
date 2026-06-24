@@ -10,6 +10,7 @@ from harness.tracer import PersistentTracer
 def test_tracer_writes_repo_local_records(tmp_path) -> None:
     tracer = PersistentTracer(run_id="run", task_name="task", trace_root=tmp_path)
     tracer.write_snapshot("[Environment Snapshot]\nsecret=not-an-api-key")
+    tracer.write_prompts(system_prompt="Stable rules", user_prompt="Task Description:\nhello")
     tracer.write_trajectory(
         [
             {
@@ -31,8 +32,11 @@ def test_tracer_writes_repo_local_records(tmp_path) -> None:
 
     trace_path = tmp_path / "run" / "task" / "trace.jsonl"
     command_path = tmp_path / "run" / "task" / "commands.jsonl"
+    prompts_dir = tmp_path / "run" / "task" / "prompts"
     assert trace_path.exists()
     assert command_path.exists()
+    assert (prompts_dir / "system.md").read_text(encoding="utf-8") == "Stable rules\n"
+    assert "Task Description:" in (prompts_dir / "user.md").read_text(encoding="utf-8")
     first = json.loads(trace_path.read_text(encoding="utf-8").splitlines()[0])
     assert first["source"] == "agent"
     assert "api_key" not in trace_path.read_text(encoding="utf-8").lower()

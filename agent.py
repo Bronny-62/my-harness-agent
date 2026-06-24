@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
 from harbor.agents.terminus_2 import Terminus2
+from harbor.agents.terminus_2.terminus_2 import Chat, Step
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 
@@ -17,6 +19,7 @@ from harness.model_config import (
     default_model_info,
     resolved_zai_api_base,
 )
+from harness.prompts import render_user_prompt, split_terminus_prompt_template
 from harness.review import review_task_trace
 from harness.snapshot import build_enhanced_instruction
 from harness.tracer import PersistentTracer
@@ -63,13 +66,22 @@ class AgentHarness(Terminus2):
         """Inject harness context, then delegate execution to Terminus-2."""
         enhanced_instruction = await build_enhanced_instruction(instruction, environment)
         tracer = PersistentTracer.from_env(instruction=instruction)
-        tracer.write_snapshot(enhanced_instruction)
 
         status = "completed"
         error: str | None = None
         finalized = False
         try:
-            await super().run(enhanced_instruction, environment, context)
+            system_prompt, user_prompt = await self._build_initial_prompts(
+                enhanced_instruction,
+                environment,
+            )
+            tracer.write_prompts(system_prompt=system_prompt, user_prompt=user_prompt)
+            await self._run_with_split_prompts(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                original_instruction=enhanced_instruction,
+                context=context,
+            )
             await self._finalize_trace(tracer, environment, context, status=status, error=error)
             finalized = True
             fix_result = await self._review_and_fix_if_needed(
@@ -87,6 +99,71 @@ class AgentHarness(Terminus2):
         finally:
             if not finalized:
                 await self._finalize_trace(tracer, environment, context, status=status, error=error)
+
+    async def _build_initial_prompts(
+        self,
+        enhanced_instruction: str,
+        environment: BaseEnvironment,
+    ) -> tuple[str, str]:
+        if self._session is None:
+            raise RuntimeError("Session is not set")
+
+        terminal_state = self._limit_output_length(await self._session.get_incremental_output())
+        augmented_instruction = enhanced_instruction
+
+        if self.mcp_servers:
+            mcp_info = "\n\nMCP Servers:\nThe following MCP servers are available for this task.\n"
+            for server in self.mcp_servers:
+                if server.transport == "stdio":
+                    args_str = " ".join(server.args)
+                    mcp_info += (
+                        f"- {server.name}: stdio transport, command: {server.command} {args_str}\n"
+                    )
+                else:
+                    mcp_info += f"- {server.name}: {server.transport} transport, url: {server.url}\n"
+            augmented_instruction += mcp_info
+
+        skills_section = await self._build_skills_section(environment)
+        if skills_section:
+            augmented_instruction += skills_section
+
+        system_prompt, user_template = split_terminus_prompt_template(self._prompt_template)
+        return system_prompt, render_user_prompt(
+            user_template,
+            instruction=augmented_instruction,
+            terminal_state=terminal_state,
+        )
+
+    async def _run_with_split_prompts(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        original_instruction: str,
+        context: AgentContext,
+    ) -> None:
+        self._reset_per_run_state()
+        self._chat = Chat(self._llm, interleaved_thinking=self._interleaved_thinking)
+        self._chat.messages.append({"role": "system", "content": system_prompt})
+        self._context = context
+
+        if self._session is None:
+            raise RuntimeError("Session is not set")
+
+        self._trajectory_steps.append(
+            Step(
+                step_id=1,
+                timestamp=datetime.now(timezone.utc).isoformat(),
+                source="user",
+                message=user_prompt,
+            )
+        )
+
+        await self._run_agent_loop(
+            initial_prompt=user_prompt,
+            chat=self._chat,
+            original_instruction=original_instruction,
+        )
 
     async def _finalize_trace(
         self,
