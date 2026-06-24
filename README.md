@@ -9,7 +9,8 @@ harness policy layer:
 - CodeBrain-lite diagnostics, plus an optional sandbox `harness-lsp` tool for
   structured code navigation when language servers exist.
 - Persistent tracer logs under `logs/tracer/`.
-- Pre-verifier GLM review reports and bounded fix-subagent repair loop.
+- Compact evidence packets, anti-hack guard signals, verifier-proxy precheck
+  suggestions, and a bounded review/fix loop.
 - Completion and recovery policy injected into the task prompt.
 
 ## Quickstart
@@ -47,9 +48,10 @@ output, and Z.AI's published input/cache-read/output token costs. The runtime
 still uses the Terminus-2 + LiteLLM call chain. Runtime calls use
 `HARNESS_LLM_MAX_TOKENS=65536` by default, matching Z.AI's official GLM-5.2
 default output budget while staying below the 131072 maximum.
-`HARNESS_REASONING_EFFORT` defaults to `none` for responsive benchmark agent
-turns. Review defaults to `HARNESS_REVIEW_REASONING_EFFORT=high`; fix defaults
-to `HARNESS_FIX_REASONING_EFFORT=medium`.
+`HARNESS_REASONING_EFFORT` defaults to adaptive GLM-5.2 policy: main agent uses
+`high` by default and escalates long-horizon or high-risk tasks to `max`. Review
+uses `high`/`max`; fix uses `medium`/`high` based on issue severity and task
+risk.
 
 Smoke test the Harbor import path:
 
@@ -120,6 +122,8 @@ Tracer files include:
 - `prompts/user.md`
 - `turns.jsonl`
 - `workspace_manifest.json`
+- `evidence_packet.json`
+- `evidence_packet.md`
 - `runtime_events.jsonl`
 - `summary.md`
 - `raw/` for large raw trajectory fields
@@ -132,19 +136,21 @@ Review files include:
 - `review_fix_loop.jsonl`
 - `change_manifest.json`
 
-The review stage runs before Harbor verifier output exists. It only uses the
-prompt evidence, turn summaries, terminal observations, workspace manifest, and
-the agent's own validation evidence. Review agent calls are bounded by
-`HARNESS_REVIEW_TIMEOUT_SEC=45` and fall back to deterministic review on
-timeout. When review finds specific high/medium fixable delivery risks, the fix
-subagent may run up to 2 passes. The fix subagent does not inherit the main
-agent chat history; it receives only a basic fix system prompt, the review issue
-packet, allowed scope, required fix, and required verification.
+The review stage runs before Harbor verifier output exists. It does not read
+`result.json`, reward, or verifier output. Deterministic logic extracts risk
+signals only; the GLM review agent is the final decision gate for `passed`,
+`fix_required`, or `deliver_with_risk`. Review uses the compact evidence packet
+by default instead of full raw trace. The packet includes subtrace compaction,
+validation evidence, changed files, anti-hack guard findings, and verifier-proxy
+precheck suggestions.
 
-Fixable delivery-hygiene risks are also gated before delivery. Leftover build
-outputs, temporary files, stale generated artifacts, conflict markers, or
-directory-content risks are normalized to `fix_required` even if the review
-agent initially marks them as low severity.
+Review agent calls are bounded by `HARNESS_REVIEW_TIMEOUT_SEC=45` and fall back
+to deterministic risk delivery on timeout. When the review agent identifies
+specific high/medium fixable delivery risks, the fix subagent may run up to 2
+passes by default, or 3 passes for long-horizon/high-risk tasks. The fix
+subagent does not inherit the main agent chat history; it receives only a basic
+fix system prompt, the review issue packet, allowed scope, required fix, and
+required verification.
 
 ## Development
 

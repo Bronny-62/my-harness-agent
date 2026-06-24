@@ -13,7 +13,9 @@ Harbor
            - autonomous harness-lsp tool guidance
            - Completion Policy
            - Persistent Tracer
-           - Pre-verifier GLM Review Agent
+           - Compact Evidence Packet
+           - Anti-Hack Guard + Verifier-Proxy Precheck
+           - Pre-verifier GLM Review Agent as final gate
            - Bounded Review-Fix Loop
 ```
 
@@ -28,21 +30,26 @@ Terminus-2 behavior.
   implementation avoids subprocess/IPC complexity.
 - **Terminus-2 kernel**: terminal session control, summarization, and trajectory
   dumping stay with Harbor instead of being reimplemented.
-- **Snapshot-first context**: many Terminal-Bench failures waste early turns on
-  `pwd`, `ls`, version checks, and package-manager probing. The harness injects
-  these facts up front.
+- **Concise snapshot context**: many Terminal-Bench failures waste early turns
+  on `pwd`, version checks, and project-root probing. The harness injects those
+  facts up front without flooding the prompt with full directory listings.
 - **LSP as tool + guidance**: the harness installs `/tmp/harness-tools/harness-lsp`
   in the sandbox. The model can call it for diagnostics, symbols, definitions,
   references, and hover. Missing language servers produce degraded fallback
   hints instead of blocking the task.
 - **Non-intrusive tracing**: tracer mirrors Harbor trajectory data to
   `logs/tracer/` after execution. It does not steer the main model loop.
-- **Pre-verifier review**: deterministic evidence review runs first, then a GLM
-  review agent may refine the same schema. It never reads `result.json` or
+- **Evidence-first review**: deterministic code only extracts risk signals,
+  guard findings, precheck suggestions, and compact subtraces. The GLM review
+  agent is the final pre-verifier decision gate. It never reads `result.json` or
   reward data.
-- **Bounded repair**: up to 2 fix passes may run only when review identifies
+- **Bounded repair**: up to 2 fix passes may run by default, or 3 for
+  long-horizon/high-risk tasks, only when the GLM review agent identifies
   concrete high/medium fixable issues. Each pass receives bounded turns and an
   isolated issue packet; there is no separate planner step.
+- **Session affinity**: main, review, and fix calls use stable but isolated
+  `session_id` values so provider-side cache/routing can remain consistent
+  without sharing chat history.
 - **GLM-5.2 metadata**: the harness injects LiteLLM `model_info` for
   `zai/glm-5.2` when the caller has not supplied one, preserving the
   Terminus-2 + LiteLLM runtime while avoiding unknown-model context/cost
@@ -66,11 +73,17 @@ Long outputs are truncated only in model-facing summaries. Raw or near-raw
 trajectory fields are retained under `logs/tracer/.../raw/` when large enough to
 need separate review.
 
+LSP details are injected only for code-oriented medium/long tasks. Simpler tasks
+receive a concise note that `harness-lsp` exists if complex navigation becomes
+necessary.
+
 ## Review And Fix Flow
 
 ```text
 main Terminus-2 run
   -> tracer writes prompts, turns, runtime events, workspace manifest
+  -> compact evidence packet writes validation evidence, guard findings,
+     precheck suggestions, and subtrace summaries
   -> review emits review.md, review.json, review_agent.json
   -> if review_status is passed: return to Harbor
   -> if review_status is fix_required:
@@ -78,7 +91,7 @@ main Terminus-2 run
        -> write fix_pass_N trace
        -> inject "修复完成，请再次审查"
        -> review agent continues in the same review loop context
-       -> stop after passed or 2 fix passes
+       -> stop after passed or bounded fix budget
        -> return to Harbor with recorded risk evidence
 ```
 
@@ -92,11 +105,10 @@ completion_evidence[]
 missing_evidence[]
 ```
 
-After deterministic and LLM review are merged, Harness applies a final
-delivery-hygiene gate. Fixable issues such as leftover build outputs, temporary
-files, stale generated artifacts, conflict markers, or directory-content risks
-cannot be returned as `passed`; they are normalized to `fix_required` so the fix
-subagent can perform a narrow cleanup.
+Deterministic review no longer auto-triggers fix. It supplies evidence and risk
+signals only. The GLM review agent decides `passed`, `fix_required`, or
+`deliver_with_risk`. If LLM review times out, Harness falls back to deterministic
+risk delivery rather than running blind fixes.
 
 The fix subagent is deliberately narrow. It does not inherit the main agent chat
 history and is not allowed to perform broad search, unrelated refactors, or
@@ -117,9 +129,9 @@ Each failed task should be classified into one or more categories:
 - large-output context risk
 - premature completion
 
-The pre-verifier review module uses deterministic heuristics first. A future
-version can replace that with an LLM reviewer while preserving the same report
-format.
+The pre-verifier review module uses deterministic heuristics as signal
+extraction and GLM-5.2 as the final review judge. Post-verifier analysis can
+later compare review predictions with Harbor results after scoring.
 
 ## If Given 10 More Hours
 

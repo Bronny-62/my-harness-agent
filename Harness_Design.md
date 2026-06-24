@@ -9,8 +9,8 @@
 核心目标：
 
 - 主 agent 仍使用 Harbor `Terminus-2` 执行 Terminal-Bench 任务。
-- Harness 在任务前注入任务契约、环境快照、项目快照、代码理解提示和完成策略。
-- Harness 在主 agent 候选完成后、Harbor verifier 前执行自审查与最多 2 次精准修复。
+- Harness 在任务前注入精简任务契约、环境快照、项目快照、代码理解提示和完成策略。
+- Harness 在主 agent 候选完成后生成 compact evidence packet，并在 Harbor verifier 前执行 GLM review agent 自审查与 bounded 精准修复。
 - Review/Fix 不读取 Harbor `result.json`、reward 或 verifier 输出。
 - 不针对具体 Terminal-Bench 题目写特例规则。
 
@@ -24,7 +24,7 @@ agent.py: AgentHarness
   |
   v
 harness/model_config.py
-GLM-5.2 + ZAI Coding endpoint + LiteLLM model_info
+GLM-5.2 + adaptive reasoning + ZAI Coding endpoint + LiteLLM model_info
   |
   v
 harness/prompts.py
@@ -37,7 +37,7 @@ Task Contract + Environment Snapshot + Project Snapshot
   |
   v
 harness/brain.py + harness/lsp_tool.py + harness/completion.py
-CodeBrain-lite hints + autonomous harness-lsp tool + Completion Policy
+CodeBrain-lite hints + conditional harness-lsp guidance + Completion Policy
   |
   v
 Harbor Terminus-2 Main Agent
@@ -48,8 +48,12 @@ harness/tracer.py
 prompts/ + turns.jsonl + workspace_manifest.json + runtime_events.jsonl
   |
   v
+harness/evidence.py + harness/guard.py + harness/precheck.py
+compact evidence packet + anti-hack findings + verifier-proxy precheck
+  |
+  v
 harness/review.py
-deterministic evidence review + GLM review agent
+deterministic signal extraction + GLM review agent final gate
   |
   v
 Decision Gate
@@ -61,9 +65,9 @@ Decision Gate
   |
   +--> fix_required
          |
-         v
+       v
        harness/fix.py
-       isolated bounded fix subagent, max 2 passes, 4 turns/pass
+       isolated bounded fix subagent, 2 passes default / 3 for long-horizon risk, 4 turns/pass
          |
          v
        "修复完成，请再次审查"
@@ -81,14 +85,19 @@ Decision Gate
 |---|---|
 | `agent.py` | Harbor agent 入口，定义 `AgentHarness`，串联 prompt 拆分、主 agent、tracer、review-fix loop。 |
 | `harness/model_config.py` | 为 `zai/glm-5.2` 注入 LiteLLM `model_info`，默认使用 `ZAI_API_BASE=https://open.bigmodel.cn/api/coding/paas/v4` 和 `HARNESS_LLM_MAX_TOKENS=65536`。 |
+| `harness/reasoning.py` | 基于任务类型和 horizon 生成 adaptive reasoning、snapshot 长度、LSP 详细注入和 fix budget 策略；主 agent 默认不再是 `reasoning_effort=none`。 |
 | `harness/prompts.py` | 将 Terminus-2 稳定行为规范放入 system role，将任务、snapshot 和 terminal state 放入 user role。 |
-| `harness/snapshot.py` | 生成 Task Contract、Environment Snapshot、Project Snapshot，并安装 sandbox 内 `harness-lsp` helper。 |
-| `harness/brain.py` | CodeBrain-lite，输出项目栈识别、搜索建议、验证入口建议和 LSP tool 使用说明。 |
+| `harness/snapshot.py` | 生成精简 Task Contract、Environment Snapshot、Project Snapshot，并安装 sandbox 内 `harness-lsp` helper。 |
+| `harness/brain.py` | CodeBrain-lite，输出项目栈识别、搜索建议、任务相关验证入口建议；仅在代码/复杂工程任务详细注入 LSP tool 使用说明。 |
 | `harness/lsp_tool.py` | 在 sandbox 写入 `/tmp/harness-tools/harness-lsp`，提供 diagnostics/symbols/definition/references/hover；缺 language server 时降级。 |
 | `harness/completion.py` | 注入完成前验证 checklist、恢复策略和非交互式命令纪律。 |
-| `harness/tracer.py` | 写入 trace v2：`prompts/`、`turns.jsonl`、`workspace_manifest.json`、`runtime_events.jsonl`、`summary.md`、`raw/`。 |
-| `harness/review.py` | 先生成确定性 evidence review，再用 GLM review agent 输出 `review_status`、issues 和风险判断。 |
-| `harness/fix.py` | 根据 review issue packet 直接运行隔离 fix subagent；最多 2 pass，每 pass 最多 4 turns，无单独 planner 步骤。 |
+| `harness/tracer.py` | 写入 trace v2：`prompts/`、`turns.jsonl`、`workspace_manifest.json`、`evidence_packet.json`、`runtime_events.jsonl`、`summary.md`、`raw/`。 |
+| `harness/evidence.py` | 生成 compact evidence packet，汇总 validation evidence、changed files、guard findings、precheck suggestions 和 subtrace compaction。 |
+| `harness/guard.py` | Anti-Hack Guard，扫描 verifier/reward/result 访问、隐藏答案、密钥访问和评测脚本修改风险；只提供 review 信号，不中断主 agent。 |
+| `harness/precheck.py` | Verifier-Proxy Precheck，不读取 Harbor verifier 产物，仅基于任务类型和项目状态给出候选验证路线。 |
+| `harness/session.py` | 为 main/review/fix 生成稳定但隔离的 `session_id`，用于 provider-side cache/routing affinity。 |
+| `harness/review.py` | deterministic 逻辑只做 signal extraction；GLM review agent 是最终裁判，输出 `review_status`、issues 和风险判断。 |
+| `harness/fix.py` | 根据 review issue packet 直接运行隔离 fix subagent；默认最多 2 pass，长程/高风险任务最多 3 pass，每 pass 最多 4 turns，无单独 planner 步骤。 |
 | `harness/cli.py` | `harness-eval` CLI，支持 `mixed10`、`light2`、单题和 dry-run。 |
 
 ## 4. 主运行流程
@@ -114,10 +123,13 @@ split system/user prompt
 主 agent candidate completion
   |
   v
-写入 turns.jsonl、workspace_manifest.json、runtime_events.jsonl、summary.md
+写入 turns.jsonl、workspace_manifest.json、evidence_packet.json、runtime_events.jsonl、summary.md
   |
   v
 review_task_trace_with_agent()
+  |
+  v
+deterministic signal extraction + compact evidence packet
   |
   +--> review_status = passed
   |      -> 记录 review_passed 证据，交给 Harbor verifier
@@ -127,7 +139,7 @@ review_task_trace_with_agent()
   |      -> 修复后注入“修复完成，请再次审查”
   |      -> review agent 在同一 review loop context 中继续审查
   |
-  +--> 2 次 fix 后仍未通过
+  +--> bounded fix 后仍未通过
          -> 记录 deliver_with_risk，交付最终 workspace 给 Harbor verifier
 ```
 
@@ -151,9 +163,9 @@ Current terminal state
 Review 只读取运行中可见信息：
 
 - `prompts/user.md`
-- `turns.jsonl`
-- `workspace_manifest.json`
+- `evidence_packet.json`
 - `runtime_events.jsonl`
+- `turns.jsonl` 的压缩摘要
 - agent 自己执行的验证证据
 
 Review 不读取 Harbor `result.json`、reward 或 verifier 输出。
