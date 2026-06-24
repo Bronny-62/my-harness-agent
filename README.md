@@ -6,9 +6,10 @@ The agent keeps Harbor Terminus-2 as the runtime kernel and adds an additive
 harness policy layer:
 
 - Environment Snapshot and Project Snapshot context orchestration.
-- CodeBrain-lite diagnostics for stack detection and validation hints.
+- CodeBrain-lite diagnostics, plus an optional sandbox `harness-lsp` tool for
+  structured code navigation when language servers exist.
 - Persistent tracer logs under `logs/tracer/`.
-- Pre-verifier review reports and bounded fix-subagent repair.
+- Pre-verifier GLM review reports and bounded fix-subagent repair loop.
 - Completion and recovery policy injected into the task prompt.
 
 ## Quickstart
@@ -37,6 +38,7 @@ Edit `.env` and fill:
 ```dotenv
 ZAI_API_KEY=your_key_here
 HARBOR_MODEL=zai/glm-5.2
+ZAI_API_BASE=https://open.bigmodel.cn/api/coding/paas/v4
 ```
 
 `AgentHarness` automatically supplies LiteLLM metadata for `zai/glm-5.2`
@@ -46,7 +48,8 @@ still uses the Terminus-2 + LiteLLM call chain. Runtime calls use
 `HARNESS_LLM_MAX_TOKENS=65536` by default, matching Z.AI's official GLM-5.2
 default output budget while staying below the 131072 maximum.
 `HARNESS_REASONING_EFFORT` defaults to `none` for responsive benchmark agent
-turns; set it to `high` or `max` if you want deeper GLM thinking.
+turns. Review defaults to `HARNESS_REVIEW_REASONING_EFFORT=high`; fix defaults
+to `HARNESS_FIX_REASONING_EFFORT=medium`.
 
 Smoke test the Harbor import path:
 
@@ -113,28 +116,30 @@ Generated files are ignored by git:
 
 Tracer files include:
 
-- `snapshot.md`
-- `trace.jsonl`
-- `commands.jsonl`
+- `prompts/system.md`
+- `prompts/user.md`
+- `turns.jsonl`
+- `workspace_manifest.json`
+- `runtime_events.jsonl`
 - `summary.md`
-- `files_changed.txt`
-- `workspace_manifest.md`
 - `raw/` for large raw trajectory fields
 
 Review files include:
 
 - `review.md`
 - `review.json`
-- `fix_plan.md` when a bounded fix pass is triggered
+- `review_agent.json` or `review_agent_error.txt`
+- `fix_plan_N.md` when a bounded fix pass is triggered
+- `review_fix_loop.jsonl`
 - `change_manifest.json`
 
 The review stage runs before Harbor verifier output exists. It only uses the
-enhanced instruction, trace summaries, commands, terminal observations,
-workspace manifest, and the agent's own validation evidence. When review finds
-specific high/medium fixable delivery risks, one fix subagent pass is allowed.
-The fix subagent receives the original task, the review issue ids, a precise
-fix plan, recent evidence, and a hard instruction to make only the smallest
-targeted repair before rerunning narrow validation.
+prompt evidence, turn summaries, terminal observations, workspace manifest, and
+the agent's own validation evidence. When review finds specific high/medium
+fixable delivery risks, the fix subagent may run up to 3 passes. The fix
+subagent does not inherit the main agent chat history; it receives only a basic
+fix system prompt, the review issue packet, allowed scope, required fix, and
+required verification.
 
 ## Development
 

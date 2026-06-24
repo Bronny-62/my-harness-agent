@@ -10,10 +10,11 @@ Harbor
            - Environment Snapshot
            - Project Snapshot
            - CodeBrain-lite hints
+           - autonomous harness-lsp tool guidance
            - Completion Policy
            - Persistent Tracer
-           - Pre-verifier Review
-           - Bounded Fix Subagent
+           - Pre-verifier GLM Review Agent
+           - Bounded Review-Fix Loop
 ```
 
 `AgentHarness` subclasses Harbor `Terminus2`. It transforms the benchmark
@@ -30,16 +31,18 @@ Terminus-2 behavior.
 - **Snapshot-first context**: many Terminal-Bench failures waste early turns on
   `pwd`, `ls`, version checks, and package-manager probing. The harness injects
   these facts up front.
-- **CodeBrain-lite, not full CodeBrain**: the harness provides stack and
-  validation hints with graceful degradation. Heavy LSP servers are intentionally
-  optional for the first release.
+- **LSP as tool + guidance**: the harness installs `/tmp/harness-tools/harness-lsp`
+  in the sandbox. The model can call it for diagnostics, symbols, definitions,
+  references, and hover. Missing language servers produce degraded fallback
+  hints instead of blocking the task.
 - **Non-intrusive tracing**: tracer mirrors Harbor trajectory data to
   `logs/tracer/` after execution. It does not steer the main model loop.
-- **Pre-verifier review**: review runs after the main agent returns and before
-  Harbor verifier output exists. It never reads `result.json` or reward data.
-- **Bounded repair**: one fix subagent pass may run only when review identifies
-  concrete high/medium fixable issues. It receives a generated `fix_plan.md`,
-  bounded turns, and a minimal-repair instruction.
+- **Pre-verifier review**: deterministic evidence review runs first, then a GLM
+  review agent may refine the same schema. It never reads `result.json` or
+  reward data.
+- **Bounded repair**: up to 3 fix passes may run only when review identifies
+  concrete high/medium fixable issues. Each pass receives a generated
+  `fix_plan_N.md`, bounded turns, and an isolated issue packet.
 - **GLM-5.2 metadata**: the harness injects LiteLLM `model_info` for
   `zai/glm-5.2` when the caller has not supplied one, preserving the
   Terminus-2 + LiteLLM runtime while avoiding unknown-model context/cost
@@ -67,15 +70,16 @@ need separate review.
 
 ```text
 main Terminus-2 run
-  -> tracer writes trace, summary, command log, workspace manifest
-  -> review emits review.md and review.json
-  -> if decision is deliver: return to Harbor
-  -> if decision is human_review: record risk and return to Harbor
-  -> if decision is run_fix_subagent:
-       -> write fix_plan.md
-       -> run one Terminus-2 fix subagent pass, max 4 turns
-       -> write fix_pass_1 trace
-       -> run review again on the fix trace
+  -> tracer writes prompts, turns, runtime events, workspace manifest
+  -> review emits review.md, review.json, review_agent.json
+  -> if review_status is passed: return to Harbor
+  -> if review_status is fix_required:
+       -> write fix_plan_N.md
+       -> run isolated Terminus-2 fix subagent pass, max 4 turns
+       -> write fix_pass_N trace
+       -> inject "修复完成，请再次审查"
+       -> review agent continues in the same review loop context
+       -> stop after passed or 3 fix passes
        -> return to Harbor with recorded risk evidence
 ```
 
@@ -83,16 +87,16 @@ Review schema:
 
 ```text
 delivery_risk: low | medium | high
-issues[]: id, severity, evidence, why_it_matters, fixable, required_fix, verification
+review_status: passed | fix_required | deliver_with_risk
+issues[]: id, severity, evidence, root_cause, fixable, required_fix, allowed_scope, verification
 completion_evidence[]
 missing_evidence[]
-recommended_decision: deliver | run_fix_subagent | human_review
 ```
 
-The fix subagent is deliberately narrow. It is not allowed to perform broad
-search, unrelated refactors, or task-specific benchmark shortcuts. If review
-cannot name a precise fix, the system records `human_review` instead of making
-blind edits.
+The fix subagent is deliberately narrow. It does not inherit the main agent chat
+history and is not allowed to perform broad search, unrelated refactors, or
+task-specific benchmark shortcuts. If 3 passes still do not satisfy review, the
+system records `deliver_with_risk` and returns the final workspace to Harbor.
 
 ## Failure Analysis Strategy
 
@@ -114,7 +118,7 @@ format.
 
 ## If Given 10 More Hours
 
-- Add optional full CodeBrain MCP integration.
+- Add richer language-specific LSP adapters and cache symbol indexes across turns.
 - Add optional post-verifier analysis that can compare review predictions with
   Harbor `result.json` after scoring.
 - Add command-level stuck detection from live trajectory callbacks if Harbor
