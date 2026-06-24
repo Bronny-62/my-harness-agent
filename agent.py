@@ -184,6 +184,20 @@ class AgentHarness(Terminus2):
             original_instruction=original_instruction,
         )
 
+    async def _check_proactive_summarization(
+        self,
+        chat: Chat,
+        original_instruction: str,
+        session: Any,
+    ) -> Any:
+        if (
+            chat.total_input_tokens == 0
+            and chat.total_output_tokens == 0
+            and chat.total_cache_tokens == 0
+        ):
+            return None
+        return await super()._check_proactive_summarization(chat, original_instruction, session)
+
     async def _query_llm(
         self,
         chat: Chat,
