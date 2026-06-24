@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -18,6 +19,7 @@ from harness.report import collect_task_trace_dirs, read_jsonl, write_json, writ
 DeliveryRisk = Literal["low", "medium", "high"]
 ReviewStatus = Literal["passed", "fix_required", "deliver_with_risk"]
 Severity = Literal["low", "medium", "high"]
+DEFAULT_REVIEW_TIMEOUT_SEC = 45
 
 
 @dataclass(frozen=True)
@@ -142,11 +144,16 @@ async def review_task_trace_with_agent(
         model_info=default_model_info(model_name),
     )
     try:
-        response = await llm.call(
-            prompt=prompt,
-            message_history=history,
-            response_format=_review_response_schema(),
-            **review_llm_call_kwargs(model_name),
+        timeout_sec = _positive_float_env("HARNESS_REVIEW_TIMEOUT_SEC", DEFAULT_REVIEW_TIMEOUT_SEC)
+        response = await asyncio.wait_for(
+            llm.call(
+                prompt=prompt,
+                message_history=history,
+                response_format=_review_response_schema(),
+                timeout=timeout_sec,
+                **review_llm_call_kwargs(model_name),
+            ),
+            timeout=timeout_sec + 5,
         )
         history.extend(
             [
@@ -648,3 +655,14 @@ def _read_text(path: Path) -> str:
     if not path.exists():
         return ""
     return path.read_text(encoding="utf-8")
+
+
+def _positive_float_env(name: str, default: float) -> float:
+    value = os.getenv(name)
+    if not value:
+        return default
+    try:
+        parsed = float(value)
+    except ValueError:
+        return default
+    return parsed if parsed > 0 else default

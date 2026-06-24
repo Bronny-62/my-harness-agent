@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -20,15 +21,18 @@ from harness.review import ReviewDocument, ReviewIssue, ReviewResult, review_tas
 from harness.tracer import PersistentTracer
 
 FIX_MAX_TURNS = 4
-FIX_MAX_PASSES = 3
+FIX_MAX_PASSES = 2
 
 
 class FixTerminus2(Terminus2):
     """Terminus-2 variant with an isolated tmux session name."""
 
-    @staticmethod
-    def name() -> str:
-        return "terminus-2-fix-subagent"
+    def __init__(self, *args, session_name: str, **kwargs) -> None:
+        self._fix_session_name = session_name
+        super().__init__(*args, **kwargs)
+
+    def name(self) -> str:
+        return self._fix_session_name
 
 
 @dataclass(frozen=True)
@@ -36,7 +40,6 @@ class FixRunResult:
     ran: bool
     passes: int = 0
     final_status: str = "passed"
-    fix_plan_path: Path | None = None
     review_result: ReviewResult | None = None
     context: AgentContext | None = None
 
@@ -70,7 +73,6 @@ class FixSubagentRunner:
     ) -> FixRunResult:
         current_review = review_result
         aggregate_context = AgentContext()
-        last_plan_path: Path | None = None
         ran = False
 
         for pass_index in range(1, FIX_MAX_PASSES + 1):
@@ -90,7 +92,6 @@ class FixSubagentRunner:
                     ran=ran,
                     passes=pass_index - 1,
                     final_status=document.review_status,
-                    fix_plan_path=last_plan_path,
                     review_result=current_review,
                     context=aggregate_context if ran else None,
                 )
@@ -102,22 +103,14 @@ class FixSubagentRunner:
                     ran=ran,
                     passes=pass_index - 1,
                     final_status="deliver_with_risk",
-                    fix_plan_path=last_plan_path,
                     review_result=current_review,
                     context=aggregate_context if ran else None,
                 )
 
             ran = True
-            fix_plan = render_fix_plan(document, fix_issues, pass_index=pass_index)
-            fix_plan_path = self.review_root / self.run_id / self.task_name / f"fix_plan_{pass_index}.md"
-            fix_plan_path.parent.mkdir(parents=True, exist_ok=True)
-            fix_plan_path.write_text(fix_plan, encoding="utf-8")
-            last_plan_path = fix_plan_path
-
             fix_context, fix_tracer = await self._run_fix_pass(
                 pass_index=pass_index,
                 document=document,
-                fix_plan=fix_plan,
                 environment=environment,
             )
             _merge_context_usage(aggregate_context, fix_context)
@@ -151,7 +144,6 @@ class FixSubagentRunner:
             ran=ran,
             passes=FIX_MAX_PASSES if ran else 0,
             final_status=final_status,
-            fix_plan_path=last_plan_path,
             review_result=current_review,
             context=aggregate_context if ran else None,
         )
@@ -161,7 +153,6 @@ class FixSubagentRunner:
         *,
         pass_index: int,
         document: ReviewDocument,
-        fix_plan: str,
         environment: BaseEnvironment,
     ) -> tuple[AgentContext, PersistentTracer]:
         fix_tracer = PersistentTracer(
@@ -170,19 +161,20 @@ class FixSubagentRunner:
             trace_root=self.trace_root,
         )
         system_prompt = build_fix_system_prompt()
-        prompt = build_fix_prompt(document=document, fix_plan=fix_plan)
+        prompt = build_fix_prompt(document=document)
         fix_tracer.write_prompts(system_prompt=system_prompt, user_prompt=prompt)
 
         fix_context = AgentContext()
         severity = max((issue.severity for issue in actionable_issues(document)), default="medium")
         fix_agent = FixTerminus2(
-            logs_dir=_fix_logs_dir(environment),
+            logs_dir=_fix_logs_dir(environment, pass_index=pass_index),
             model_name=self.model_name,
             model_info=default_model_info(self.model_name),
             api_base=resolved_zai_api_base(),
             llm_call_kwargs=fix_llm_call_kwargs(self.model_name, severity=severity),
             max_turns=FIX_MAX_TURNS,
             suppress_max_turns_warning=True,
+            session_name=_fix_session_name(self.run_id, self.task_name, pass_index),
         )
 
         status = "completed"
@@ -219,35 +211,6 @@ def actionable_issues(document: ReviewDocument) -> list[ReviewIssue]:
     ]
 
 
-def render_fix_plan(document: ReviewDocument, issues: list[ReviewIssue], *, pass_index: int = 1) -> str:
-    lines = [
-        f"# Fix Plan {pass_index}: {document.task_name}",
-        "",
-        "## Target Issues",
-    ]
-    for issue in issues:
-        lines.extend(
-            [
-                f"- `{issue.id}` ({issue.severity})",
-                f"  Evidence: {issue.evidence}",
-                f"  Required fix: {issue.required_fix}",
-                f"  Allowed scope: {issue.allowed_scope}",
-                f"  Verification: {issue.verification}",
-            ]
-        )
-    lines.extend(
-        [
-            "",
-            "## Boundaries",
-            "- Make the smallest change that directly resolves the listed issue ids.",
-            "- Do not perform unrelated refactors, broad exploration, or benchmark/task-specific shortcuts.",
-            "- Use only the review issue packet as your goal source; do not reconstruct the main agent context.",
-            "- Run the listed verification or the narrowest equivalent check before completion.",
-        ]
-    )
-    return "\n".join(lines).rstrip() + "\n"
-
-
 def build_fix_system_prompt() -> str:
     return (
         "You are a bounded fix subagent for a Terminal-Bench task.\n\n"
@@ -257,7 +220,7 @@ def build_fix_system_prompt() -> str:
     )
 
 
-def build_fix_prompt(*, document: ReviewDocument, fix_plan: str) -> str:
+def build_fix_prompt(*, document: ReviewDocument) -> str:
     issue_lines = "\n".join(
         "\n".join(
             [
@@ -275,8 +238,6 @@ def build_fix_prompt(*, document: ReviewDocument, fix_plan: str) -> str:
     return (
         "[Review Issues To Fix]\n"
         f"{issue_lines or '(none)'}\n\n"
-        "[Fix Plan]\n"
-        f"{fix_plan}\n"
         "Instructions:\n"
         "- First confirm the current target state with a narrow command.\n"
         "- Make only the minimal repair required by the listed issue ids.\n"
@@ -286,14 +247,20 @@ def build_fix_prompt(*, document: ReviewDocument, fix_plan: str) -> str:
     )
 
 
-def _fix_logs_dir(environment: BaseEnvironment) -> Path:
+def _fix_logs_dir(environment: BaseEnvironment, *, pass_index: int) -> Path:
     trial_paths = getattr(environment, "trial_paths", None)
     if trial_paths is not None:
-        path = Path(trial_paths.agent_dir) / "fix_subagent"
+        path = Path(trial_paths.agent_dir) / "fix_subagent" / f"pass_{pass_index}"
     else:
-        path = Path(os.getenv("HARNESS_LOG_DIR", "logs")) / "fix_subagent"
+        path = Path(os.getenv("HARNESS_LOG_DIR", "logs")) / "fix_subagent" / f"pass_{pass_index}"
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def _fix_session_name(run_id: str, task_name: str, pass_index: int) -> str:
+    safe_task = re.sub(r"[^a-zA-Z0-9_-]+", "-", task_name).strip("-")[:32] or "task"
+    safe_run = re.sub(r"[^a-zA-Z0-9_-]+", "-", run_id)[-12:] or "run"
+    return f"fix-{safe_run}-{safe_task}-{pass_index}"
 
 
 def _merge_context_usage(context: AgentContext, fix_context: AgentContext) -> None:

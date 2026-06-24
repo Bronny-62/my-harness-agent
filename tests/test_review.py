@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -95,3 +96,43 @@ async def test_review_agent_can_refine_review_json(tmp_path: Path, monkeypatch) 
 
     assert result.document.review_status == "passed"
     assert (tmp_path / "review" / "run" / "task" / "review_agent.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_review_agent_timeout_falls_back_to_deterministic_review(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    task_dir = tmp_path / "tracer" / "run" / "task"
+    task_dir.mkdir(parents=True)
+    (task_dir / "turns.jsonl").write_text(
+        '{"message_summary":"done","observation_summary":"pytest passed",'
+        '"commands":[{"function_name":"bash_command","arguments_summary":"pytest tests"},'
+        '{"function_name":"mark_task_complete","arguments_summary":"{}"}]}\n',
+        encoding="utf-8",
+    )
+    (task_dir / "workspace_manifest.json").write_text(
+        '{"git_status":"## master","changed_files":["app.py"]}\n',
+        encoding="utf-8",
+    )
+
+    class SlowLiteLLM:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        async def call(self, **kwargs):
+            await asyncio.sleep(0.05)
+            raise AssertionError("should be cancelled by timeout")
+
+    monkeypatch.setenv("HARNESS_REVIEW_TIMEOUT_SEC", "0.001")
+    monkeypatch.setattr("harness.review.LiteLLM", SlowLiteLLM)
+
+    result = await review_task_trace_with_agent(
+        task_dir=task_dir,
+        review_root=tmp_path / "review",
+        model_name="zai/glm-5.2",
+        message_history=[],
+    )
+
+    assert result.document.review_status == "passed"
+    assert (tmp_path / "review" / "run" / "task" / "review_agent_error.txt").exists()

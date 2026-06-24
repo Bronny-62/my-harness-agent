@@ -40,9 +40,9 @@ Terminus-2 behavior.
 - **Pre-verifier review**: deterministic evidence review runs first, then a GLM
   review agent may refine the same schema. It never reads `result.json` or
   reward data.
-- **Bounded repair**: up to 3 fix passes may run only when review identifies
-  concrete high/medium fixable issues. Each pass receives a generated
-  `fix_plan_N.md`, bounded turns, and an isolated issue packet.
+- **Bounded repair**: up to 2 fix passes may run only when review identifies
+  concrete high/medium fixable issues. Each pass receives bounded turns and an
+  isolated issue packet; there is no separate planner step.
 - **GLM-5.2 metadata**: the harness injects LiteLLM `model_info` for
   `zai/glm-5.2` when the caller has not supplied one, preserving the
   Terminus-2 + LiteLLM runtime while avoiding unknown-model context/cost
@@ -74,12 +74,11 @@ main Terminus-2 run
   -> review emits review.md, review.json, review_agent.json
   -> if review_status is passed: return to Harbor
   -> if review_status is fix_required:
-       -> write fix_plan_N.md
        -> run isolated Terminus-2 fix subagent pass, max 4 turns
        -> write fix_pass_N trace
        -> inject "修复完成，请再次审查"
        -> review agent continues in the same review loop context
-       -> stop after passed or 3 fix passes
+       -> stop after passed or 2 fix passes
        -> return to Harbor with recorded risk evidence
 ```
 
@@ -95,7 +94,7 @@ missing_evidence[]
 
 The fix subagent is deliberately narrow. It does not inherit the main agent chat
 history and is not allowed to perform broad search, unrelated refactors, or
-task-specific benchmark shortcuts. If 3 passes still do not satisfy review, the
+task-specific benchmark shortcuts. If 2 passes still do not satisfy review, the
 system records `deliver_with_risk` and returns the final workspace to Harbor.
 
 ## Failure Analysis Strategy

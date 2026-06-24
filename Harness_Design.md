@@ -10,7 +10,7 @@
 
 - 主 agent 仍使用 Harbor `Terminus-2` 执行 Terminal-Bench 任务。
 - Harness 在任务前注入任务契约、环境快照、项目快照、代码理解提示和完成策略。
-- Harness 在主 agent 候选完成后、Harbor verifier 前执行自审查与最多 3 次精准修复。
+- Harness 在主 agent 候选完成后、Harbor verifier 前执行自审查与最多 2 次精准修复。
 - Review/Fix 不读取 Harbor `result.json`、reward 或 verifier 输出。
 - 不针对具体 Terminal-Bench 题目写特例规则。
 
@@ -63,7 +63,7 @@ Decision Gate
          |
          v
        harness/fix.py
-       isolated bounded fix subagent, max 3 passes, 4 turns/pass
+       isolated bounded fix subagent, max 2 passes, 4 turns/pass
          |
          v
        "修复完成，请再次审查"
@@ -88,7 +88,7 @@ Decision Gate
 | `harness/completion.py` | 注入完成前验证 checklist、恢复策略和非交互式命令纪律。 |
 | `harness/tracer.py` | 写入 trace v2：`prompts/`、`turns.jsonl`、`workspace_manifest.json`、`runtime_events.jsonl`、`summary.md`、`raw/`。 |
 | `harness/review.py` | 先生成确定性 evidence review，再用 GLM review agent 输出 `review_status`、issues 和风险判断。 |
-| `harness/fix.py` | 根据 review issue packet 运行隔离 fix subagent；最多 3 pass，每 pass 最多 4 turns。 |
+| `harness/fix.py` | 根据 review issue packet 直接运行隔离 fix subagent；最多 2 pass，每 pass 最多 4 turns，无单独 planner 步骤。 |
 | `harness/cli.py` | `harness-eval` CLI，支持 `mixed10`、`light2`、单题和 dry-run。 |
 
 ## 4. 主运行流程
@@ -123,12 +123,11 @@ review_task_trace_with_agent()
   |      -> 记录 review_passed 证据，交给 Harbor verifier
   |
   +--> review_status = fix_required
-  |      -> 生成 fix_plan_N.md
-  |      -> fix subagent 只读取 review issue packet 和 fix plan
+  |      -> fix subagent 只读取 review issue packet
   |      -> 修复后注入“修复完成，请再次审查”
   |      -> review agent 在同一 review loop context 中继续审查
   |
-  +--> 3 次 fix 后仍未通过
+  +--> 2 次 fix 后仍未通过
          -> 记录 deliver_with_risk，交付最终 workspace 给 Harbor verifier
 ```
 
@@ -167,7 +166,6 @@ Fix subagent 只看到：
 
 - 基础 fix system prompt。
 - review agent 生成的 issue packet。
-- `fix_plan_N.md`。
 - allowed scope。
 - required fix。
 - required verification。

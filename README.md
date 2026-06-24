@@ -129,17 +129,17 @@ Review files include:
 - `review.md`
 - `review.json`
 - `review_agent.json` or `review_agent_error.txt`
-- `fix_plan_N.md` when a bounded fix pass is triggered
 - `review_fix_loop.jsonl`
 - `change_manifest.json`
 
 The review stage runs before Harbor verifier output exists. It only uses the
 prompt evidence, turn summaries, terminal observations, workspace manifest, and
-the agent's own validation evidence. When review finds specific high/medium
-fixable delivery risks, the fix subagent may run up to 3 passes. The fix
-subagent does not inherit the main agent chat history; it receives only a basic
-fix system prompt, the review issue packet, allowed scope, required fix, and
-required verification.
+the agent's own validation evidence. Review agent calls are bounded by
+`HARNESS_REVIEW_TIMEOUT_SEC=45` and fall back to deterministic review on
+timeout. When review finds specific high/medium fixable delivery risks, the fix
+subagent may run up to 2 passes. The fix subagent does not inherit the main
+agent chat history; it receives only a basic fix system prompt, the review issue
+packet, allowed scope, required fix, and required verification.
 
 ## Development
 

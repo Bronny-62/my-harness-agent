@@ -2,11 +2,12 @@ import pytest
 from harbor.models.agent.context import AgentContext
 
 from harness.fix import (
+    FIX_MAX_PASSES,
     FixSubagentRunner,
+    _fix_session_name,
     actionable_issues,
     build_fix_prompt,
     build_fix_system_prompt,
-    render_fix_plan,
     should_run_fix,
 )
 from harness.review import ReviewDocument, ReviewIssue, ReviewResult
@@ -55,7 +56,7 @@ def test_fix_subagent_does_not_trigger_for_nonfixable_issue() -> None:
     assert actionable_issues(document) == []
 
 
-def test_fix_plan_and_prompt_are_precise() -> None:
+def test_fix_prompt_is_directly_derived_from_review_issues() -> None:
     issue = ReviewIssue(
         id="unresolved-error-signal",
         severity="high",
@@ -66,17 +67,19 @@ def test_fix_plan_and_prompt_are_precise() -> None:
         verification="Run the narrow check.",
     )
     document = _document(decision="fix_required", issue=issue)
-    plan = render_fix_plan(document, [issue])
-    prompt = build_fix_prompt(
-        document=document,
-        fix_plan=plan,
-    )
+    prompt = build_fix_prompt(document=document)
     system_prompt = build_fix_system_prompt()
-    assert "unresolved-error-signal" in plan
+    assert "unresolved-error-signal" in prompt
     assert "Resolve the failing state" in prompt
     assert "Fix the task" not in prompt
+    assert "[Fix Plan]" not in prompt
     assert "bounded fix subagent" in system_prompt
     assert "Do not pursue unrelated improvements" in prompt
+
+
+def test_fix_loop_is_capped_at_two_passes_and_sessions_are_unique() -> None:
+    assert FIX_MAX_PASSES == 2
+    assert _fix_session_name("run", "task", 1) != _fix_session_name("run", "task", 2)
 
 
 @pytest.mark.asyncio
@@ -106,7 +109,7 @@ async def test_fix_loop_reviews_again_after_fix(tmp_path, monkeypatch) -> None:
         review_root=tmp_path / "review",
     )
 
-    async def fake_fix_pass(*, pass_index, document, fix_plan, environment):
+    async def fake_fix_pass(*, pass_index, document, environment):
         tracer = PersistentTracer(
             run_id="run",
             task_name=f"task/fix_pass_{pass_index}",
