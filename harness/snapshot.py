@@ -11,6 +11,7 @@ from harbor.environments.base import BaseEnvironment
 
 from harness.brain import build_code_intelligence_hints
 from harness.completion import build_completion_policy
+from harness.lsp_tool import install_lsp_tool
 from harness.text import truncate_text
 
 DEFAULT_MAX_SNAPSHOT_CHARS = 12_000
@@ -31,13 +32,14 @@ async def build_enhanced_instruction(instruction: str, environment: BaseEnvironm
     env_snapshot = await gather_environment_snapshot(environment, max_chars=max_chars)
     project_snapshot = await gather_project_snapshot(environment, max_chars=max_chars)
     task_contract = build_task_contract(instruction)
+    lsp_install = await install_lsp_tool(environment)
 
     sections = [
         instruction.strip(),
         task_contract,
         env_snapshot.text,
         project_snapshot.text,
-        (await build_code_intelligence_hints(environment, max_chars=max_chars)).text,
+        (await build_code_intelligence_hints(environment, max_chars=max_chars, lsp_install=lsp_install)).text,
         build_completion_policy(instruction).text,
     ]
     return "\n\n".join(section for section in sections if section.strip())
@@ -88,7 +90,7 @@ printf '@@SYSTEM@@\n'
 (free -h 2>&1 | head -2 || true)
 (df -h / /app 2>&1 || true)
 printf '@@TOOLS@@\n'
-for tool in rg git make cmake pytest pyright tsc jq sqlite3 curl wget nc ss lsof tmux docker; do
+for tool in harness-lsp rg git make cmake pytest pyright tsc jq sqlite3 curl wget nc ss lsof tmux docker; do
   if command -v "$tool" >/dev/null 2>&1; then
     printf '%s=%s\n' "$tool" "$(command -v "$tool")"
   else

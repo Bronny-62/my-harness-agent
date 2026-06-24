@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 from harbor.environments.base import BaseEnvironment
 
+from harness.lsp_tool import LspToolInstallResult, lsp_tool_guidance
 from harness.text import truncate_text
 
 
@@ -23,6 +24,7 @@ async def build_code_intelligence_hints(
     environment: BaseEnvironment,
     *,
     max_chars: int = 8_000,
+    lsp_install: LspToolInstallResult | None = None,
 ) -> BrainReport:
     """Describe code search and validation affordances without running heavy checks."""
     command = r"""
@@ -101,6 +103,7 @@ fi
         "Detected stacks: " + (", ".join(stacks) if stacks else "unknown"),
         "Search workflow:",
         *[f"- {item}" for item in search],
+        lsp_tool_guidance(lsp_install),
         "Validation workflow:",
         *[f"- {item}" for item in validation],
         "Tool status:",
