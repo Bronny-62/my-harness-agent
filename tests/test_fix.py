@@ -97,6 +97,18 @@ def test_fix_loop_is_capped_at_two_passes_and_sessions_are_unique() -> None:
     assert _fix_session_name("run", "task", 1) != _fix_session_name("run", "task", 2)
 
 
+def test_fix_runner_accepts_adaptive_max_passes(tmp_path) -> None:
+    runner = FixSubagentRunner(
+        run_id="run",
+        task_name="task",
+        model_name="zai/glm-5.2",
+        trace_root=tmp_path / "tracer",
+        review_root=tmp_path / "review",
+        max_passes=3,
+    )
+    assert runner.max_passes == 3
+
+
 @pytest.mark.asyncio
 async def test_fix_loop_reviews_again_after_fix(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("HARNESS_DISABLE_LLM_REVIEW", "1")
@@ -124,7 +136,7 @@ async def test_fix_loop_reviews_again_after_fix(tmp_path, monkeypatch) -> None:
         review_root=tmp_path / "review",
     )
 
-    async def fake_fix_pass(*, pass_index, document, environment):
+    async def fake_fix_pass(*, pass_index, document, instruction, environment):
         tracer = PersistentTracer(
             run_id="run",
             task_name=f"task/fix_pass_{pass_index}",

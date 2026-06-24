@@ -22,6 +22,7 @@ from harness.model_config import (
 from harness.evidence import write_evidence_packet
 from harness.prompts import render_user_prompt, split_terminus_prompt_template
 from harness.review import review_task_trace_with_agent
+from harness.reasoning import reasoning_policy_for_instruction
 from harness.session import apply_litellm_session_id, harness_session_id
 from harness.snapshot import build_enhanced_instruction
 from harness.tracer import PersistentTracer
@@ -221,6 +222,7 @@ class AgentHarness(Terminus2):
                 trace_root=tracer.paths.root.parents[1],
                 review_root=review_root,
                 review_messages=review_messages,
+                max_passes=reasoning_policy_for_instruction(instruction).fix_max_passes,
             )
             return await runner.run_if_needed(
                 review_result=review_result,
