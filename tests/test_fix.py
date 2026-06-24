@@ -1,5 +1,16 @@
-from harness.fix import actionable_issues, build_fix_prompt, render_fix_plan, should_run_fix
-from harness.review import ReviewDocument, ReviewIssue
+import pytest
+from harbor.models.agent.context import AgentContext
+
+from harness.fix import (
+    FixSubagentRunner,
+    actionable_issues,
+    build_fix_prompt,
+    build_fix_system_prompt,
+    render_fix_plan,
+    should_run_fix,
+)
+from harness.review import ReviewDocument, ReviewIssue, ReviewResult
+from harness.tracer import PersistentTracer
 
 
 def _document(*, decision: str, issue: ReviewIssue) -> ReviewDocument:
@@ -9,7 +20,7 @@ def _document(*, decision: str, issue: ReviewIssue) -> ReviewDocument:
         issues=[issue],
         completion_evidence=[],
         missing_evidence=["validation"],
-        recommended_decision=decision,  # type: ignore[arg-type]
+        review_status=decision,  # type: ignore[arg-type]
         generated_at="now",
     )
 
@@ -24,7 +35,7 @@ def test_fix_subagent_triggers_only_for_actionable_review_issue() -> None:
         required_fix="Run a narrow validation.",
         verification="Capture validation output.",
     )
-    document = _document(decision="run_fix_subagent", issue=issue)
+    document = _document(decision="fix_required", issue=issue)
     assert should_run_fix(document)
     assert actionable_issues(document) == [issue]
 
@@ -39,7 +50,7 @@ def test_fix_subagent_does_not_trigger_for_nonfixable_issue() -> None:
         required_fix="No workspace fix.",
         verification="Inspect raw logs.",
     )
-    document = _document(decision="deliver", issue=issue)
+    document = _document(decision="passed", issue=issue)
     assert not should_run_fix(document)
     assert actionable_issues(document) == []
 
@@ -54,14 +65,83 @@ def test_fix_plan_and_prompt_are_precise() -> None:
         required_fix="Resolve the failing state.",
         verification="Run the narrow check.",
     )
-    document = _document(decision="run_fix_subagent", issue=issue)
+    document = _document(decision="fix_required", issue=issue)
     plan = render_fix_plan(document, [issue])
     prompt = build_fix_prompt(
-        instruction="Fix the task.",
         document=document,
         fix_plan=plan,
-        workspace_manifest="## Git Status\n M app.py",
     )
+    system_prompt = build_fix_system_prompt()
     assert "unresolved-error-signal" in plan
     assert "Resolve the failing state" in prompt
+    assert "Fix the task" not in prompt
+    assert "bounded fix subagent" in system_prompt
     assert "Do not pursue unrelated improvements" in prompt
+
+
+@pytest.mark.asyncio
+async def test_fix_loop_reviews_again_after_fix(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("HARNESS_DISABLE_LLM_REVIEW", "1")
+    issue = ReviewIssue(
+        id="missing-validation-evidence",
+        severity="medium",
+        evidence="No validation",
+        why_it_matters="Need evidence",
+        fixable=True,
+        required_fix="Run a narrow validation.",
+        verification="Capture validation output.",
+    )
+    document = _document(decision="fix_required", issue=issue)
+    review_result = ReviewResult(
+        task_name="task",
+        markdown_path=tmp_path / "review.md",
+        json_path=tmp_path / "review.json",
+        document=document,
+    )
+    runner = FixSubagentRunner(
+        run_id="run",
+        task_name="task",
+        model_name="zai/glm-5.2",
+        trace_root=tmp_path / "tracer",
+        review_root=tmp_path / "review",
+    )
+
+    async def fake_fix_pass(*, pass_index, document, fix_plan, environment):
+        tracer = PersistentTracer(
+            run_id="run",
+            task_name=f"task/fix_pass_{pass_index}",
+            trace_root=tmp_path / "tracer",
+        )
+        tracer.write_trajectory(
+            [
+                {
+                    "message": "Plan: validate",
+                    "observation": "pytest passed",
+                    "tool_calls": [
+                        {
+                            "function_name": "bash_command",
+                            "arguments": {"keystrokes": "pytest tests\n"},
+                        },
+                        {"function_name": "mark_task_complete", "arguments": {}},
+                    ],
+                }
+            ]
+        )
+        tracer.paths.workspace_manifest_json.write_text(
+            '{"git_status":"## master","changed_files":["app.py"]}\n',
+            encoding="utf-8",
+        )
+        return AgentContext(), tracer
+
+    monkeypatch.setattr(runner, "_run_fix_pass", fake_fix_pass)
+
+    result = await runner.run_if_needed(
+        review_result=review_result,
+        instruction="original task should not be passed to fix prompt",
+        environment=object(),  # type: ignore[arg-type]
+    )
+
+    assert result.ran
+    assert result.passes == 1
+    assert result.final_status == "passed"
+    assert (tmp_path / "review" / "run" / "task" / "review_fix_loop.jsonl").exists()

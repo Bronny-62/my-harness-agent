@@ -20,7 +20,7 @@ from harness.model_config import (
     resolved_zai_api_base,
 )
 from harness.prompts import render_user_prompt, split_terminus_prompt_template
-from harness.review import review_task_trace
+from harness.review import review_task_trace_with_agent
 from harness.snapshot import build_enhanced_instruction
 from harness.tracer import PersistentTracer
 
@@ -187,13 +187,20 @@ class AgentHarness(Terminus2):
     ) -> FixRunResult | None:
         review_root = Path(os.getenv("HARNESS_REVIEW_DIR", "logs/review"))
         try:
-            review_result = review_task_trace(task_dir=tracer.paths.root, review_root=review_root)
+            review_messages: list[dict[str, str]] = []
+            review_result = await review_task_trace_with_agent(
+                task_dir=tracer.paths.root,
+                review_root=review_root,
+                model_name=self._model_name,
+                message_history=review_messages,
+            )
             runner = FixSubagentRunner(
                 run_id=tracer.run_id,
                 task_name=tracer.task_name,
                 model_name=self._model_name,
                 trace_root=tracer.paths.root.parents[1],
                 review_root=review_root,
+                review_messages=review_messages,
             )
             return await runner.run_if_needed(
                 review_result=review_result,
@@ -204,6 +211,7 @@ class AgentHarness(Terminus2):
             error_dir = review_root / tracer.run_id / tracer.task_name
             error_dir.mkdir(parents=True, exist_ok=True)
             (error_dir / "review_error.txt").write_text(repr(exc), encoding="utf-8")
+            tracer.write_runtime_event(event_type="review_error", message=repr(exc))
             return None
 
 
@@ -214,5 +222,8 @@ def _merge_context_usage(context: AgentContext, fix_context: AgentContext) -> No
     if fix_context.cost_usd is not None:
         context.cost_usd = (context.cost_usd or 0) + fix_context.cost_usd
     metadata = dict(context.metadata or {})
-    metadata["fix_subagent_passes"] = int(metadata.get("fix_subagent_passes", 0)) + 1
+    fix_metadata = getattr(fix_context, "metadata", None) or {}
+    metadata["fix_subagent_passes"] = int(metadata.get("fix_subagent_passes", 0)) + int(
+        fix_metadata.get("fix_subagent_passes", 1)
+    )
     context.metadata = metadata

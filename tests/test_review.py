@@ -1,7 +1,9 @@
 from pathlib import Path
 
 from harness.report import write_json
-from harness.review import build_review_document, review_task_trace
+import pytest
+
+from harness.review import build_review_document, review_task_trace, review_task_trace_with_agent
 
 
 def test_review_document_recommends_fix_for_missing_validation() -> None:
@@ -16,7 +18,7 @@ def test_review_document_recommends_fix_for_missing_validation() -> None:
         workspace_manifest="## Changed or Relevant Files\napp.py\n",
     )
     assert document.delivery_risk == "medium"
-    assert document.recommended_decision == "run_fix_subagent"
+    assert document.review_status == "fix_required"
     assert document.issues[0].id == "missing-validation-evidence"
 
 
@@ -33,7 +35,7 @@ def test_review_document_delivers_when_evidence_is_closed_loop() -> None:
         workspace_manifest="## Git Status\n## master\n## Changed or Relevant Files\napp.py\n",
     )
     assert document.delivery_risk == "low"
-    assert document.recommended_decision == "deliver"
+    assert document.review_status == "passed"
 
 
 def test_review_task_trace_writes_structured_outputs(tmp_path: Path) -> None:
@@ -56,4 +58,40 @@ def test_review_task_trace_writes_structured_outputs(tmp_path: Path) -> None:
     result = review_task_trace(task_dir=task_dir, review_root=tmp_path / "review")
     assert result.markdown_path.name == "review.md"
     assert result.json_path.name == "review.json"
-    assert result.document.recommended_decision == "deliver"
+    assert result.document.review_status == "passed"
+
+
+@pytest.mark.asyncio
+async def test_review_agent_can_refine_review_json(tmp_path: Path, monkeypatch) -> None:
+    task_dir = tmp_path / "tracer" / "run" / "task"
+    task_dir.mkdir(parents=True)
+    (task_dir / "turns.jsonl").write_text(
+        '{"message_summary":"done","observation_summary":"pytest passed",'
+        '"commands":[{"function_name":"mark_task_complete","arguments_summary":"{}"}]}\n',
+        encoding="utf-8",
+    )
+    (task_dir / "workspace_manifest.json").write_text(
+        '{"git_status":"## master","changed_files":["app.py"]}\n',
+        encoding="utf-8",
+    )
+
+    class FakeResponse:
+        content = '{"review_status":"passed","delivery_risk":"low","issues":[]}'
+
+    class FakeLiteLLM:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        async def call(self, **kwargs):
+            return FakeResponse()
+
+    monkeypatch.setattr("harness.review.LiteLLM", FakeLiteLLM)
+    result = await review_task_trace_with_agent(
+        task_dir=task_dir,
+        review_root=tmp_path / "review",
+        model_name="zai/glm-5.2",
+        message_history=[],
+    )
+
+    assert result.document.review_status == "passed"
+    assert (tmp_path / "review" / "run" / "task" / "review_agent.json").exists()

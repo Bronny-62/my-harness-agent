@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
-import os
 import json
+import os
+import re
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
+from harbor.llms.lite_llm import LiteLLM
+
+from harness.model_config import default_model_info, resolved_zai_api_base, review_llm_call_kwargs
 from harness.report import collect_task_trace_dirs, read_jsonl, write_json, write_markdown
 
 DeliveryRisk = Literal["low", "medium", "high"]
-Decision = Literal["deliver", "run_fix_subagent", "human_review"]
+ReviewStatus = Literal["passed", "fix_required", "deliver_with_risk"]
 Severity = Literal["low", "medium", "high"]
 
 
@@ -25,6 +29,8 @@ class ReviewIssue:
     fixable: bool
     required_fix: str
     verification: str
+    root_cause: str = ""
+    allowed_scope: str = "minimal workspace changes required by the issue"
 
 
 @dataclass(frozen=True)
@@ -34,8 +40,13 @@ class ReviewDocument:
     issues: list[ReviewIssue]
     completion_evidence: list[str]
     missing_evidence: list[str]
-    recommended_decision: Decision
+    review_status: ReviewStatus
     generated_at: str
+
+    @property
+    def recommended_decision(self) -> ReviewStatus:
+        """Compatibility alias for older callers."""
+        return self.review_status
 
 
 @dataclass(frozen=True)
@@ -100,6 +111,63 @@ def review_task_trace(*, task_dir: Path, review_root: Path) -> ReviewResult:
         json_path=json_path,
         document=document,
     )
+
+
+async def review_task_trace_with_agent(
+    *,
+    task_dir: Path,
+    review_root: Path,
+    model_name: str,
+    message_history: list[dict[str, str]] | None = None,
+) -> ReviewResult:
+    """Run deterministic review, then let a GLM review agent refine the same schema."""
+    result = review_task_trace(task_dir=task_dir, review_root=review_root)
+    if os.getenv("HARNESS_DISABLE_LLM_REVIEW", "").lower() in {"1", "true", "yes"}:
+        return result
+
+    review_dir = result.markdown_path.parent
+    system_prompt = (
+        "You are a pre-verifier review agent for Terminal-Bench. "
+        "Judge only from supplied trace evidence, commands, and workspace manifest. "
+        "Do not use Harbor verifier results or reward. Return compact JSON only."
+    )
+    prompt = _build_llm_review_prompt(result.document, task_dir)
+    history = message_history if message_history is not None else []
+    if not history:
+        history.append({"role": "system", "content": system_prompt})
+
+    llm = LiteLLM(
+        model_name=model_name,
+        api_base=resolved_zai_api_base(),
+        model_info=default_model_info(model_name),
+    )
+    try:
+        response = await llm.call(
+            prompt=prompt,
+            message_history=history,
+            response_format=_review_response_schema(),
+            **review_llm_call_kwargs(model_name),
+        )
+        history.extend(
+            [
+                {"role": "user", "content": prompt},
+                {"role": "assistant", "content": response.content},
+            ]
+        )
+        payload = _extract_json_object(response.content)
+        write_json(review_dir / "review_agent.json", payload)
+        document = _document_from_llm_payload(result.document, payload)
+        markdown_path = write_markdown(review_dir / "review.md", render_review_markdown(document, task_dir))
+        json_path = write_json(review_dir / "review.json", _document_to_dict(document))
+        return ReviewResult(
+            task_name=result.task_name,
+            markdown_path=markdown_path,
+            json_path=json_path,
+            document=document,
+        )
+    except Exception as exc:  # noqa: BLE001 - review agent must never block delivery.
+        (review_dir / "review_agent_error.txt").write_text(repr(exc), encoding="utf-8")
+        return result
 
 
 def build_review_document(
@@ -193,15 +261,15 @@ def build_review_document(
             )
         )
 
-    decision = _recommended_decision(issues)
-    risk = _delivery_risk(issues, missing_evidence, decision)
+    status = _review_status(issues)
+    risk = _delivery_risk(issues, missing_evidence, status)
     return ReviewDocument(
         task_name=task_name,
         delivery_risk=risk,
         issues=issues,
         completion_evidence=completion_evidence,
         missing_evidence=missing_evidence,
-        recommended_decision=decision,
+        review_status=status,
         generated_at=datetime.now(UTC).isoformat(),
     )
 
@@ -212,7 +280,7 @@ def render_review_markdown(document: ReviewDocument, task_dir: Path) -> str:
         "",
         f"- trace_dir: `{task_dir}`",
         f"- delivery_risk: `{document.delivery_risk}`",
-        f"- recommended_decision: `{document.recommended_decision}`",
+        f"- review_status: `{document.review_status}`",
         "",
         "## Completion Evidence",
         *[f"- {item}" for item in document.completion_evidence or ["(none detected)"]],
@@ -234,6 +302,129 @@ def render_review_markdown(document: ReviewDocument, task_dir: Path) -> str:
             ]
         )
     return "\n".join(lines)
+
+
+def _build_llm_review_prompt(document: ReviewDocument, task_dir: Path) -> str:
+    turns = read_jsonl(task_dir / "turns.jsonl")[-8:]
+    manifest = _read_workspace_manifest_text(task_dir)
+    payload = {
+        "deterministic_review": _document_to_dict(document),
+        "recent_turns": turns,
+        "workspace_manifest": manifest,
+    }
+    return (
+        "Review this candidate completion before Harbor verifier runs. "
+        "Decide whether the workspace can be delivered, needs a precise fix, or should be delivered with risk "
+        "after bounded fixes are exhausted. Do not invent task-specific verifier outputs.\n\n"
+        + json.dumps(payload, ensure_ascii=False, indent=2)
+    )
+
+
+def _review_response_schema() -> dict[str, object]:
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "pre_verifier_review",
+            "schema": {
+                "type": "object",
+                "properties": {
+                    "review_status": {
+                        "type": "string",
+                        "enum": ["passed", "fix_required", "deliver_with_risk"],
+                    },
+                    "delivery_risk": {"type": "string", "enum": ["low", "medium", "high"]},
+                    "issues": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "id": {"type": "string"},
+                                "severity": {"type": "string", "enum": ["low", "medium", "high"]},
+                                "evidence": {"type": "string"},
+                                "root_cause": {"type": "string"},
+                                "why_it_matters": {"type": "string"},
+                                "fixable": {"type": "boolean"},
+                                "required_fix": {"type": "string"},
+                                "allowed_scope": {"type": "string"},
+                                "verification": {"type": "string"},
+                            },
+                            "required": [
+                                "id",
+                                "severity",
+                                "evidence",
+                                "fixable",
+                                "required_fix",
+                                "verification",
+                            ],
+                        },
+                    },
+                    "completion_evidence": {"type": "array", "items": {"type": "string"}},
+                    "missing_evidence": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": ["review_status", "delivery_risk", "issues"],
+            },
+        },
+    }
+
+
+def _extract_json_object(text: str) -> dict[str, object]:
+    stripped = text.strip()
+    if stripped.startswith("{"):
+        return json.loads(stripped)
+    match = re.search(r"\{.*\}", stripped, flags=re.S)
+    if not match:
+        raise ValueError("review agent did not return a JSON object")
+    return json.loads(match.group(0))
+
+
+def _document_from_llm_payload(base: ReviewDocument, payload: dict[str, object]) -> ReviewDocument:
+    status = payload.get("review_status")
+    if status not in {"passed", "fix_required", "deliver_with_risk"}:
+        status = base.review_status
+    risk = payload.get("delivery_risk")
+    if risk not in {"low", "medium", "high"}:
+        risk = base.delivery_risk
+    issues_payload = payload.get("issues")
+    issues = _issues_from_payload(issues_payload) if isinstance(issues_payload, list) else base.issues
+    completion_evidence = payload.get("completion_evidence")
+    missing_evidence = payload.get("missing_evidence")
+    return ReviewDocument(
+        task_name=base.task_name,
+        delivery_risk=risk,  # type: ignore[arg-type]
+        issues=issues,
+        completion_evidence=completion_evidence
+        if isinstance(completion_evidence, list)
+        else base.completion_evidence,  # type: ignore[arg-type]
+        missing_evidence=missing_evidence
+        if isinstance(missing_evidence, list)
+        else base.missing_evidence,  # type: ignore[arg-type]
+        review_status=status,  # type: ignore[arg-type]
+        generated_at=datetime.now(UTC).isoformat(),
+    )
+
+
+def _issues_from_payload(payload: list[object]) -> list[ReviewIssue]:
+    issues: list[ReviewIssue] = []
+    for index, item in enumerate(payload, start=1):
+        if not isinstance(item, dict):
+            continue
+        severity = item.get("severity") if item.get("severity") in {"low", "medium", "high"} else "medium"
+        issues.append(
+            ReviewIssue(
+                id=str(item.get("id") or f"review-agent-issue-{index}"),
+                severity=severity,  # type: ignore[arg-type]
+                evidence=str(item.get("evidence") or ""),
+                why_it_matters=str(item.get("why_it_matters") or item.get("root_cause") or ""),
+                fixable=bool(item.get("fixable")),
+                required_fix=str(item.get("required_fix") or ""),
+                verification=str(item.get("verification") or ""),
+                root_cause=str(item.get("root_cause") or ""),
+                allowed_scope=str(
+                    item.get("allowed_scope") or "minimal workspace changes required by the issue"
+                ),
+            )
+        )
+    return issues
 
 
 def _combined_review_text(
@@ -411,21 +602,21 @@ def _has_large_output_risk(trace_records: list[dict[str, object]]) -> bool:
     return any("truncated" in str(record.get("observation_summary", "")).lower() for record in trace_records)
 
 
-def _recommended_decision(issues: list[ReviewIssue]) -> Decision:
+def _review_status(issues: list[ReviewIssue]) -> ReviewStatus:
     actionable = [issue for issue in issues if issue.fixable and issue.severity in {"high", "medium"}]
     if actionable:
-        return "run_fix_subagent"
+        return "fix_required"
     if any(issue.severity == "high" for issue in issues):
-        return "human_review"
-    return "deliver"
+        return "deliver_with_risk"
+    return "passed"
 
 
 def _delivery_risk(
     issues: list[ReviewIssue],
     missing_evidence: list[str],
-    decision: Decision,
+    status: ReviewStatus,
 ) -> DeliveryRisk:
-    if decision == "human_review" or any(issue.severity == "high" for issue in issues):
+    if status == "deliver_with_risk" or any(issue.severity == "high" for issue in issues):
         return "high"
     if missing_evidence or any(issue.severity == "medium" for issue in issues):
         return "medium"
