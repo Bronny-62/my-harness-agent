@@ -6,7 +6,7 @@ import asyncio
 import json
 import os
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -20,6 +20,7 @@ DeliveryRisk = Literal["low", "medium", "high"]
 ReviewStatus = Literal["passed", "fix_required", "deliver_with_risk"]
 Severity = Literal["low", "medium", "high"]
 DEFAULT_REVIEW_TIMEOUT_SEC = 45
+_RISK_ORDER: dict[DeliveryRisk, int] = {"low": 0, "medium": 1, "high": 2}
 
 
 @dataclass(frozen=True)
@@ -131,6 +132,7 @@ async def review_task_trace_with_agent(
     system_prompt = (
         "You are a pre-verifier review agent for Terminal-Bench. "
         "Judge only from supplied trace evidence, commands, and workspace manifest. "
+        "Fixable delivery hygiene issues must not be passed as harmless. "
         "Do not use Harbor verifier results or reward. Return compact JSON only."
     )
     prompt = _build_llm_review_prompt(result.document, task_dir)
@@ -268,17 +270,16 @@ def build_review_document(
             )
         )
 
-    status = _review_status(issues)
-    risk = _delivery_risk(issues, missing_evidence, status)
-    return ReviewDocument(
+    document = ReviewDocument(
         task_name=task_name,
-        delivery_risk=risk,
+        delivery_risk=_delivery_risk(issues, missing_evidence, _review_status(issues)),
         issues=issues,
         completion_evidence=completion_evidence,
         missing_evidence=missing_evidence,
-        review_status=status,
+        review_status=_review_status(issues),
         generated_at=datetime.now(UTC).isoformat(),
     )
+    return apply_review_gates(document)
 
 
 def render_review_markdown(document: ReviewDocument, task_dir: Path) -> str:
@@ -322,7 +323,10 @@ def _build_llm_review_prompt(document: ReviewDocument, task_dir: Path) -> str:
     return (
         "Review this candidate completion before Harbor verifier runs. "
         "Decide whether the workspace can be delivered, needs a precise fix, or should be delivered with risk "
-        "after bounded fixes are exhausted. Do not invent task-specific verifier outputs.\n\n"
+        "after bounded fixes are exhausted. If an issue describes fixable delivery hygiene such as leftover "
+        "build outputs, temporary files, conflict markers, stale generated artifacts, or directory contents "
+        "that may affect delivery, choose fix_required instead of passed. Do not invent task-specific "
+        "verifier outputs.\n\n"
         + json.dumps(payload, ensure_ascii=False, indent=2)
     )
 
@@ -395,7 +399,7 @@ def _document_from_llm_payload(base: ReviewDocument, payload: dict[str, object])
     issues = _issues_from_payload(issues_payload) if isinstance(issues_payload, list) else base.issues
     completion_evidence = payload.get("completion_evidence")
     missing_evidence = payload.get("missing_evidence")
-    return ReviewDocument(
+    document = ReviewDocument(
         task_name=base.task_name,
         delivery_risk=risk,  # type: ignore[arg-type]
         issues=issues,
@@ -408,6 +412,116 @@ def _document_from_llm_payload(base: ReviewDocument, payload: dict[str, object])
         review_status=status,  # type: ignore[arg-type]
         generated_at=datetime.now(UTC).isoformat(),
     )
+    return apply_review_gates(document)
+
+
+def apply_review_gates(document: ReviewDocument) -> ReviewDocument:
+    """Apply deterministic safety gates after model review normalization."""
+    issues = [_normalize_delivery_hygiene_issue(issue) for issue in document.issues]
+    gated_status = _review_status(issues)
+    if document.review_status == "deliver_with_risk" and gated_status != "fix_required":
+        gated_status = "deliver_with_risk"
+    gated_risk = _delivery_risk(issues, document.missing_evidence, gated_status)
+    risk = _max_delivery_risk(document.delivery_risk, gated_risk)
+    return replace(
+        document,
+        delivery_risk=risk,
+        issues=issues,
+        review_status=gated_status,
+    )
+
+
+def is_delivery_hygiene_issue(issue: ReviewIssue) -> bool:
+    """Return true for precise, fixable workspace cleanliness risks."""
+    if not issue.fixable:
+        return False
+    text = " ".join(
+        [
+            issue.id,
+            issue.evidence,
+            issue.why_it_matters,
+            issue.required_fix,
+            issue.allowed_scope,
+            issue.root_cause,
+            issue.verification,
+        ]
+    ).lower()
+    hygiene_terms = [
+        "extra",
+        "leftover",
+        "residual",
+        "stale",
+        "temporary",
+        "temp file",
+        "compiled",
+        "binary",
+        "binaries",
+        "build output",
+        "generated artifact",
+        "test artifact",
+        "artifact",
+        "conflict marker",
+        "directory contents",
+        "cleanup",
+        "clean up",
+    ]
+    delivery_terms = [
+        "deliver",
+        "verifier",
+        "workspace",
+        "directory",
+        "interfere",
+        "only",
+        "should not",
+        "must not",
+        "minimal workspace",
+        "recompile",
+    ]
+    return any(term in text for term in hygiene_terms) and any(term in text for term in delivery_terms)
+
+
+def _normalize_delivery_hygiene_issue(issue: ReviewIssue) -> ReviewIssue:
+    if not is_delivery_hygiene_issue(issue):
+        return issue
+    required_fix = issue.required_fix.strip()
+    if _is_optional_fix_wording(required_fix):
+        required_fix = (
+            "Remove the generated, temporary, or leftover delivery artifacts identified in the evidence "
+            "while preserving required source files and task deliverables. Inspect the target directory first "
+            "and make only this cleanup."
+        )
+    allowed_scope = issue.allowed_scope.strip()
+    if _is_optional_fix_wording(allowed_scope):
+        allowed_scope = "Only the generated or leftover artifacts identified in the review evidence."
+    return replace(
+        issue,
+        severity="medium" if issue.severity == "low" else issue.severity,
+        required_fix=required_fix or (
+            "Remove the delivery hygiene risk with the smallest safe workspace cleanup."
+        ),
+        allowed_scope=allowed_scope or "Only the files implicated by this review issue.",
+        verification=issue.verification
+        or "Confirm the unwanted artifacts are gone and required task artifacts still exist.",
+    )
+
+
+def _is_optional_fix_wording(text: str) -> bool:
+    lowered = text.lower()
+    return any(
+        phrase in lowered
+        for phrase in [
+            "optionally",
+            "if cleanup is desired",
+            "if desired",
+            "not strictly required",
+            "no fix is strictly required",
+            "generally harmless",
+        ]
+    )
+
+
+def _max_delivery_risk(left: DeliveryRisk, right: DeliveryRisk) -> DeliveryRisk:
+    return left if _RISK_ORDER[left] >= _RISK_ORDER[right] else right
 
 
 def _issues_from_payload(payload: list[object]) -> list[ReviewIssue]:

@@ -92,6 +92,12 @@ completion_evidence[]
 missing_evidence[]
 ```
 
+After deterministic and LLM review are merged, Harness applies a final
+delivery-hygiene gate. Fixable issues such as leftover build outputs, temporary
+files, stale generated artifacts, conflict markers, or directory-content risks
+cannot be returned as `passed`; they are normalized to `fix_required` so the fix
+subagent can perform a narrow cleanup.
+
 The fix subagent is deliberately narrow. It does not inherit the main agent chat
 history and is not allowed to perform broad search, unrelated refactors, or
 task-specific benchmark shortcuts. If 2 passes still do not satisfy review, the

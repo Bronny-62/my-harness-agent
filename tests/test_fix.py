@@ -56,6 +56,21 @@ def test_fix_subagent_does_not_trigger_for_nonfixable_issue() -> None:
     assert actionable_issues(document) == []
 
 
+def test_fix_subagent_accepts_precise_delivery_hygiene_issue() -> None:
+    issue = ReviewIssue(
+        id="extra-compiled-artifacts",
+        severity="low",
+        evidence="Workspace contains leftover compiled binaries that may interfere with directory contents.",
+        why_it_matters="The verifier may require a clean delivery workspace.",
+        fixable=True,
+        required_fix="Remove the leftover generated artifacts only.",
+        verification="Confirm required source files remain.",
+    )
+    document = _document(decision="fix_required", issue=issue)
+    assert should_run_fix(document)
+    assert actionable_issues(document) == [issue]
+
+
 def test_fix_prompt_is_directly_derived_from_review_issues() -> None:
     issue = ReviewIssue(
         id="unresolved-error-signal",

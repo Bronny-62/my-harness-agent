@@ -17,7 +17,13 @@ from harness.model_config import (
     fix_llm_call_kwargs,
     resolved_zai_api_base,
 )
-from harness.review import ReviewDocument, ReviewIssue, ReviewResult, review_task_trace_with_agent
+from harness.review import (
+    ReviewDocument,
+    ReviewIssue,
+    ReviewResult,
+    is_delivery_hygiene_issue,
+    review_task_trace_with_agent,
+)
 from harness.tracer import PersistentTracer
 
 FIX_MAX_TURNS = 4
@@ -207,7 +213,7 @@ def actionable_issues(document: ReviewDocument) -> list[ReviewIssue]:
     return [
         issue
         for issue in document.issues
-        if issue.fixable and issue.severity in {"high", "medium"}
+        if issue.fixable and (issue.severity in {"high", "medium"} or is_delivery_hygiene_issue(issue))
     ]
 
 

@@ -141,6 +141,11 @@ subagent may run up to 2 passes. The fix subagent does not inherit the main
 agent chat history; it receives only a basic fix system prompt, the review issue
 packet, allowed scope, required fix, and required verification.
 
+Fixable delivery-hygiene risks are also gated before delivery. Leftover build
+outputs, temporary files, stale generated artifacts, conflict markers, or
+directory-content risks are normalized to `fix_required` even if the review
+agent initially marks them as low severity.
+
 ## Development
 
 Run tests:

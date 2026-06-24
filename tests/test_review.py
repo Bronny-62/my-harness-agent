@@ -99,6 +99,67 @@ async def test_review_agent_can_refine_review_json(tmp_path: Path, monkeypatch) 
 
 
 @pytest.mark.asyncio
+async def test_review_agent_passed_cleanup_issue_is_gated_to_fix_required(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    task_dir = tmp_path / "tracer" / "run" / "task"
+    task_dir.mkdir(parents=True)
+    (task_dir / "turns.jsonl").write_text(
+        '{"message_summary":"done","observation_summary":"pytest passed",'
+        '"commands":[{"function_name":"bash_command","arguments_summary":"pytest tests"},'
+        '{"function_name":"mark_task_complete","arguments_summary":"{}"}]}\n',
+        encoding="utf-8",
+    )
+    (task_dir / "workspace_manifest.json").write_text(
+        '{"git_status":"(non-git workspace)",'
+        '"changed_files":["./polyglot/main","./polyglot/main.rs","./polyglot/rmain"]}\n',
+        encoding="utf-8",
+    )
+
+    class FakeResponse:
+        content = """
+        {
+          "review_status": "passed",
+          "delivery_risk": "low",
+          "issues": [
+            {
+              "id": "extra-compiled-artifacts",
+              "severity": "low",
+              "evidence": "Workspace manifest lists ./polyglot/main and ./polyglot/rmain as compiled binaries alongside the source file.",
+              "root_cause": "Agent compiled test binaries during validation and did not clean them all up.",
+              "why_it_matters": "Extra binaries can interfere with a verifier that checks directory contents.",
+              "fixable": true,
+              "required_fix": "Optionally remove compiled test artifacts if a minimal workspace is desired.",
+              "allowed_scope": "rm /app/polyglot/rmain if cleanup is desired",
+              "verification": "Ensure /app/polyglot/main.rs remains and recompiles."
+            }
+          ]
+        }
+        """
+
+    class FakeLiteLLM:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        async def call(self, **kwargs):
+            return FakeResponse()
+
+    monkeypatch.setattr("harness.review.LiteLLM", FakeLiteLLM)
+    result = await review_task_trace_with_agent(
+        task_dir=task_dir,
+        review_root=tmp_path / "review",
+        model_name="zai/glm-5.2",
+        message_history=[],
+    )
+
+    assert result.document.review_status == "fix_required"
+    assert result.document.delivery_risk == "medium"
+    assert result.document.issues[0].severity == "medium"
+    assert "Remove the generated" in result.document.issues[0].required_fix
+
+
+@pytest.mark.asyncio
 async def test_review_agent_timeout_falls_back_to_deterministic_review(
     tmp_path: Path,
     monkeypatch,
