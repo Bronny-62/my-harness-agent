@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass
-import json
 from pathlib import Path
 
 from harbor.agents.terminus_2 import Terminus2
