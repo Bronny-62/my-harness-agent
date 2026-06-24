@@ -26,12 +26,10 @@ class TracePaths:
     root: Path
     prompts: Path
     raw: Path
-    trace_jsonl: Path
-    commands_jsonl: Path
-    snapshot_md: Path
+    turns_jsonl: Path
+    runtime_events_jsonl: Path
     summary_md: Path
-    files_changed_txt: Path
-    workspace_manifest_md: Path
+    workspace_manifest_json: Path
 
 
 class PersistentTracer:
@@ -45,12 +43,10 @@ class PersistentTracer:
             root=root,
             prompts=root / "prompts",
             raw=root / "raw",
-            trace_jsonl=root / "trace.jsonl",
-            commands_jsonl=root / "commands.jsonl",
-            snapshot_md=root / "snapshot.md",
+            turns_jsonl=root / "turns.jsonl",
+            runtime_events_jsonl=root / "runtime_events.jsonl",
             summary_md=root / "summary.md",
-            files_changed_txt=root / "files_changed.txt",
-            workspace_manifest_md=root / "workspace_manifest.md",
+            workspace_manifest_json=root / "workspace_manifest.json",
         )
         self.paths.prompts.mkdir(parents=True, exist_ok=True)
         self.paths.raw.mkdir(parents=True, exist_ok=True)
@@ -63,26 +59,30 @@ class PersistentTracer:
         return cls(run_id=run_id, task_name=task_name, trace_root=trace_root)
 
     def write_snapshot(self, enhanced_instruction: str) -> None:
-        self.paths.root.mkdir(parents=True, exist_ok=True)
-        self.paths.snapshot_md.write_text(enhanced_instruction, encoding="utf-8")
+        self.write_prompts(system_prompt="", user_prompt=enhanced_instruction)
 
     def write_prompts(self, *, system_prompt: str, user_prompt: str) -> None:
         self.paths.prompts.mkdir(parents=True, exist_ok=True)
         (self.paths.prompts / "system.md").write_text(system_prompt.rstrip() + "\n", encoding="utf-8")
         (self.paths.prompts / "user.md").write_text(user_prompt.rstrip() + "\n", encoding="utf-8")
-        # Compatibility for the current review reader; trace v2 treats prompts/user.md as canonical.
-        self.paths.snapshot_md.write_text(user_prompt.rstrip() + "\n", encoding="utf-8")
 
     def write_trajectory(self, steps: list[Any]) -> None:
         self.paths.root.mkdir(parents=True, exist_ok=True)
-        with self.paths.trace_jsonl.open("w", encoding="utf-8") as trace_fh, self.paths.commands_jsonl.open(
-            "w", encoding="utf-8"
-        ) as commands_fh:
+        with self.paths.turns_jsonl.open("w", encoding="utf-8") as turns_fh:
             for index, step in enumerate(steps, start=1):
                 record = self._step_record(step, index)
-                trace_fh.write(json.dumps(record, ensure_ascii=False) + "\n")
-                for command_record in self._command_records(step, index):
-                    commands_fh.write(json.dumps(command_record, ensure_ascii=False) + "\n")
+                turns_fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+    def write_runtime_event(self, *, event_type: str, message: str, data: dict[str, Any] | None = None) -> None:
+        self.paths.root.mkdir(parents=True, exist_ok=True)
+        record = {
+            "timestamp": datetime.now(UTC).isoformat(),
+            "event_type": event_type,
+            "message": message,
+            "data": data or {},
+        }
+        with self.paths.runtime_events_jsonl.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
 
     async def write_workspace_manifest(self, environment: BaseEnvironment) -> None:
         """Capture a best-effort final workspace state without reading secrets."""
@@ -123,10 +123,9 @@ fi
             combined = f"@@ERROR@@\n{exc}"
 
         sections = _parse_marker_sections(combined)
-        manifest = _render_workspace_manifest(sections)
-        self.paths.workspace_manifest_md.write_text(manifest, encoding="utf-8")
-        self.paths.files_changed_txt.write_text(
-            (sections.get("CHANGED_FILES") or "(no changed files detected)").strip() + "\n",
+        manifest = _workspace_manifest_record(sections)
+        self.paths.workspace_manifest_json.write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
 
@@ -142,9 +141,9 @@ fi
             "",
             f"- run_id: `{self.run_id}`",
             f"- status: `{status}`",
-            f"- trace: `{self.paths.trace_jsonl}`",
-            f"- commands: `{self.paths.commands_jsonl}`",
-            f"- snapshot: `{self.paths.snapshot_md}`",
+            f"- turns: `{self.paths.turns_jsonl}`",
+            f"- workspace_manifest: `{self.paths.workspace_manifest_json}`",
+            f"- runtime_events: `{self.paths.runtime_events_jsonl}`",
             f"- input_tokens: `{context.n_input_tokens}`",
             f"- output_tokens: `{context.n_output_tokens}`",
             f"- cache_tokens: `{context.n_cache_tokens}`",
@@ -160,16 +159,18 @@ fi
         observation = dumped.get("observation")
         raw_ref = self._write_raw_if_large(f"step_{index:04d}.json", dumped)
         return {
-            "index": index,
+            "turn_index": index,
             "step_id": dumped.get("step_id", index),
             "timestamp": dumped.get("timestamp"),
             "source": dumped.get("source"),
             "model_name": dumped.get("model_name"),
             "message_summary": _summarize_value(message),
             "reasoning_summary": truncate_text(dumped.get("reasoning_content"), SUMMARY_CHARS),
-            "tool_calls": dumped.get("tool_calls") or [],
+            "commands": self._command_records(step, index),
+            "task_complete": _has_task_complete(dumped),
             "observation_summary": _summarize_value(observation),
-            "metrics": dumped.get("metrics"),
+            "usage": dumped.get("metrics"),
+            "latency_ms": None,
             "raw_path": str(raw_ref) if raw_ref else None,
         }
 
@@ -180,10 +181,12 @@ fi
             arguments = tool_call.get("arguments") or {}
             records.append(
                 {
-                    "step_index": index,
+                    "turn_index": index,
                     "tool_call_id": tool_call.get("tool_call_id"),
                     "function_name": tool_call.get("function_name"),
                     "arguments_summary": _summarize_value(arguments),
+                    "keystrokes": arguments.get("keystrokes"),
+                    "duration": arguments.get("duration"),
                 }
             )
         return records
@@ -222,6 +225,13 @@ def _infer_task_name(instruction: str) -> str:
     return f"{slug}-{digest}"
 
 
+def _has_task_complete(step: dict[str, Any]) -> bool:
+    return any(
+        str(tool_call.get("function_name")) == "mark_task_complete"
+        for tool_call in step.get("tool_calls") or []
+    )
+
+
 async def _exec_environment(environment: BaseEnvironment, command: str, *, timeout_sec: int):
     result = environment.exec(command, timeout_sec=timeout_sec)
     if isinstance(result, Awaitable):
@@ -244,25 +254,28 @@ def _parse_marker_sections(text: str) -> dict[str, str]:
     return {key: "\n".join(value).strip() for key, value in sections.items()}
 
 
-def _render_workspace_manifest(sections: dict[str, str]) -> str:
-    lines = [
-        "# Workspace Manifest",
-        "",
-        "## Current Directory",
-        sections.get("CWD", "(not available)"),
-        "",
-        "## Project Root",
-        sections.get("ROOT", "(not available)"),
-        "",
-        "## Git Status",
-        sections.get("GIT_STATUS", "(not available)"),
-        "",
-        "## Recent Commits",
-        sections.get("RECENT_COMMITS", "(not available)"),
-        "",
-        "## Changed or Relevant Files",
-        sections.get("CHANGED_FILES", "(not available)"),
+def _workspace_manifest_record(sections: dict[str, str]) -> dict[str, Any]:
+    changed_files = [
+        line.strip()
+        for line in (sections.get("CHANGED_FILES") or "").splitlines()
+        if line.strip() and not _is_sensitive_path(line)
     ]
-    if "ERROR" in sections:
-        lines.extend(["", "## Capture Error", sections["ERROR"]])
-    return "\n".join(lines).rstrip() + "\n"
+    return {
+        "schema_version": "2.0",
+        "generated_at": datetime.now(UTC).isoformat(),
+        "cwd": _redact(sections.get("CWD", "")),
+        "project_root": _redact(sections.get("ROOT", "")),
+        "git_status": _redact(sections.get("GIT_STATUS", "")),
+        "recent_commits": _redact(sections.get("RECENT_COMMITS", "")),
+        "changed_files": changed_files[:200],
+        "capture_error": _redact(sections.get("ERROR", "")),
+    }
+
+
+def _is_sensitive_path(path: str) -> bool:
+    return bool(re.search(r"(^|/)(\.env|\.git|__pycache__|node_modules|\.venv)(/|$)", path))
+
+
+def _redact(text: str) -> str:
+    redacted = re.sub(r"(?i)(api[_-]?key|token|secret|password)=\S+", r"\1=[REDACTED]", text)
+    return redacted.replace(os.getenv("ZAI_API_KEY", "\0"), "[REDACTED]") if os.getenv("ZAI_API_KEY") else redacted

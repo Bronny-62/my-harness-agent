@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import json
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -74,10 +75,12 @@ def review_all_traces(
 
 def review_task_trace(*, task_dir: Path, review_root: Path) -> ReviewResult:
     task_name = task_dir.name
-    trace_records = read_jsonl(task_dir / "trace.jsonl")
-    command_records = read_jsonl(task_dir / "commands.jsonl")
-    snapshot = _read_text(task_dir / "snapshot.md")
-    workspace_manifest = _read_text(task_dir / "workspace_manifest.md")
+    trace_records = _read_turn_records(task_dir)
+    command_records = _command_records_from_turns(trace_records)
+    if not command_records:
+        command_records = read_jsonl(task_dir / "commands.jsonl")
+    snapshot = _read_text(task_dir / "prompts" / "user.md") or _read_text(task_dir / "snapshot.md")
+    workspace_manifest = _read_workspace_manifest_text(task_dir)
 
     document = build_review_document(
         task_name=task_name,
@@ -244,6 +247,66 @@ def _combined_review_text(
     parts.extend(str(record.get("observation_summary", "")) for record in trace_records)
     parts.extend(str(record.get("arguments_summary", "")) for record in command_records)
     return "\n".join(parts).lower()
+
+
+def _read_turn_records(task_dir: Path) -> list[dict[str, object]]:
+    records = read_jsonl(task_dir / "turns.jsonl")
+    if records:
+        return records
+    return read_jsonl(task_dir / "trace.jsonl")
+
+
+def _command_records_from_turns(turn_records: list[dict[str, object]]) -> list[dict[str, object]]:
+    records: list[dict[str, object]] = []
+    for turn in turn_records:
+        commands = turn.get("commands")
+        if isinstance(commands, list):
+            records.extend(command for command in commands if isinstance(command, dict))
+        elif turn.get("tool_calls"):
+            for tool_call in turn.get("tool_calls") or []:
+                if not isinstance(tool_call, dict):
+                    continue
+                records.append(
+                    {
+                        "turn_index": turn.get("turn_index") or turn.get("index"),
+                        "tool_call_id": tool_call.get("tool_call_id"),
+                        "function_name": tool_call.get("function_name"),
+                        "arguments_summary": str(tool_call.get("arguments") or {}),
+                    }
+                )
+        if turn.get("task_complete") and not any(
+            record.get("function_name") == "mark_task_complete" for record in records
+        ):
+            records.append(
+                {
+                    "turn_index": turn.get("turn_index") or turn.get("index"),
+                    "function_name": "mark_task_complete",
+                    "arguments_summary": "{}",
+                }
+            )
+    return records
+
+
+def _read_workspace_manifest_text(task_dir: Path) -> str:
+    json_path = task_dir / "workspace_manifest.json"
+    if json_path.exists():
+        try:
+            data = json.loads(json_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            return json_path.read_text(encoding="utf-8")
+        return "\n".join(
+            [
+                "workspace manifest",
+                f"cwd: {data.get('cwd', '')}",
+                f"project_root: {data.get('project_root', '')}",
+                f"git status: {data.get('git_status', '')}",
+                f"recent commits: {data.get('recent_commits', '')}",
+                "changed or relevant files:",
+                *[str(item) for item in data.get("changed_files", [])],
+                f"capture_error: {data.get('capture_error', '')}",
+            ]
+        )
+    return _read_text(task_dir / "workspace_manifest.md")
 
 
 def _completion_evidence(

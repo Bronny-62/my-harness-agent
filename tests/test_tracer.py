@@ -19,26 +19,25 @@ def test_tracer_writes_repo_local_records(tmp_path) -> None:
                 "source": "agent",
                 "message": "hello",
                 "tool_calls": [
-                    {
-                        "tool_call_id": "1",
-                        "function_name": "execute",
-                        "arguments": {"command": "echo ok"},
-                    }
+                        {
+                            "tool_call_id": "1",
+                            "function_name": "bash_command",
+                            "arguments": {"keystrokes": "echo ok\n", "duration": 0.1},
+                        }
                 ],
             }
         ]
     )
     tracer.write_summary(status="completed", context=AgentContext())
 
-    trace_path = tmp_path / "run" / "task" / "trace.jsonl"
-    command_path = tmp_path / "run" / "task" / "commands.jsonl"
+    trace_path = tmp_path / "run" / "task" / "turns.jsonl"
     prompts_dir = tmp_path / "run" / "task" / "prompts"
     assert trace_path.exists()
-    assert command_path.exists()
     assert (prompts_dir / "system.md").read_text(encoding="utf-8") == "Stable rules\n"
     assert "Task Description:" in (prompts_dir / "user.md").read_text(encoding="utf-8")
     first = json.loads(trace_path.read_text(encoding="utf-8").splitlines()[0])
     assert first["source"] == "agent"
+    assert first["commands"][0]["keystrokes"] == "echo ok\n"
     assert "api_key" not in trace_path.read_text(encoding="utf-8").lower()
 
 
@@ -60,6 +59,6 @@ async def test_tracer_writes_workspace_manifest(tmp_path) -> None:
     await tracer.write_workspace_manifest(FakeEnvironment())  # type: ignore[arg-type]
 
     root = tmp_path / "run" / "task"
-    assert (root / "workspace_manifest.md").exists()
-    assert (root / "files_changed.txt").read_text(encoding="utf-8") == "app.py\n"
-    assert ".env" not in (root / "workspace_manifest.md").read_text(encoding="utf-8")
+    manifest = json.loads((root / "workspace_manifest.json").read_text(encoding="utf-8"))
+    assert manifest["changed_files"] == ["app.py"]
+    assert ".env" not in (root / "workspace_manifest.json").read_text(encoding="utf-8")
