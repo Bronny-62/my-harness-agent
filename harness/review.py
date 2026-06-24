@@ -88,7 +88,7 @@ def review_all_traces(
 
 
 def review_task_trace(*, task_dir: Path, review_root: Path) -> ReviewResult:
-    task_name = task_dir.name
+    task_name, run_id, review_subpath = _review_location_for_trace(task_dir)
     trace_records = _read_turn_records(task_dir)
     command_records = _command_records_from_turns(trace_records)
     if not command_records:
@@ -104,8 +104,7 @@ def review_task_trace(*, task_dir: Path, review_root: Path) -> ReviewResult:
         workspace_manifest=workspace_manifest,
     )
 
-    run_id = task_dir.parent.name
-    review_dir = review_root / run_id / task_name
+    review_dir = review_root / run_id / review_subpath
     markdown_path = write_markdown(review_dir / "review.md", render_review_markdown(document, task_dir))
     json_path = write_json(review_dir / "review.json", _document_to_dict(document))
     return ReviewResult(
@@ -114,6 +113,23 @@ def review_task_trace(*, task_dir: Path, review_root: Path) -> ReviewResult:
         json_path=json_path,
         document=document,
     )
+
+
+def _review_location_for_trace(task_dir: Path) -> tuple[str, str, Path]:
+    """Map tracer paths to stable review paths.
+
+    Main traces use logs/tracer/<run_id>/<task>. Fix pass traces use
+    logs/tracer/<run_id>/<task>/fix_pass_N and should remain under the same
+    run/task review directory instead of being treated as a new run.
+    """
+    if _is_fix_pass_dir(task_dir.name) and task_dir.parent.name and task_dir.parent.parent.name:
+        task_name = f"{task_dir.parent.name}/{task_dir.name}"
+        return task_name, task_dir.parent.parent.name, Path(task_dir.parent.name) / task_dir.name
+    return task_dir.name, task_dir.parent.name, Path(task_dir.name)
+
+
+def _is_fix_pass_dir(name: str) -> bool:
+    return bool(re.fullmatch(r"fix_pass_\d+", name))
 
 
 async def review_task_trace_with_agent(

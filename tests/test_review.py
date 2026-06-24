@@ -62,6 +62,28 @@ def test_review_task_trace_writes_structured_outputs(tmp_path: Path) -> None:
     assert result.document.review_status == "passed"
 
 
+def test_review_task_trace_keeps_fix_pass_under_same_run_and_task(tmp_path: Path) -> None:
+    task_dir = tmp_path / "tracer" / "run" / "task" / "fix_pass_1"
+    task_dir.mkdir(parents=True)
+    (task_dir / "turns.jsonl").write_text(
+        '{"message_summary":"done","observation_summary":"pytest passed",'
+        '"commands":[{"function_name":"bash_command","arguments_summary":"pytest tests"},'
+        '{"function_name":"mark_task_complete","arguments_summary":"{}"}]}\n',
+        encoding="utf-8",
+    )
+    (task_dir / "workspace_manifest.json").write_text(
+        '{"git_status":"## master","changed_files":["app.py"]}\n',
+        encoding="utf-8",
+    )
+
+    result = review_task_trace(task_dir=task_dir, review_root=tmp_path / "review")
+
+    assert result.task_name == "task/fix_pass_1"
+    assert result.markdown_path == tmp_path / "review" / "run" / "task" / "fix_pass_1" / "review.md"
+    assert result.document.task_name == "task/fix_pass_1"
+    assert not (tmp_path / "review" / "task" / "fix_pass_1" / "review.md").exists()
+
+
 @pytest.mark.asyncio
 async def test_review_agent_can_refine_review_json(tmp_path: Path, monkeypatch) -> None:
     task_dir = tmp_path / "tracer" / "run" / "task"
