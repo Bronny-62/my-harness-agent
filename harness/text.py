@@ -11,6 +11,10 @@ def truncate_text(text: str | None, max_chars: int, *, label: str = "output") ->
         return text
 
     marker = f"\n\n[... {label} truncated: {len(text) - max_chars} chars omitted ...]\n\n"
-    head_chars = max(1, (max_chars - len(marker)) // 2)
-    tail_chars = max(1, max_chars - len(marker) - head_chars)
+    if len(marker) > max_chars // 2:
+        marker = "\n[... truncated ...]\n"
+
+    available = max(2, max_chars - len(marker))
+    head_chars = max(1, available // 2)
+    tail_chars = max(1, available - head_chars)
     return text[:head_chars].rstrip() + marker + text[-tail_chars:].lstrip()
