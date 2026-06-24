@@ -47,7 +47,7 @@ def test_agent_preserves_explicit_model_info(tmp_path) -> None:
 
 def test_glm_call_limit_is_available_and_configurable(monkeypatch) -> None:
     monkeypatch.delenv("HARNESS_LLM_MAX_TOKENS", raising=False)
-    assert DEFAULT_GLM_5_2_CALL_MAX_TOKENS == 4096
+    assert DEFAULT_GLM_5_2_CALL_MAX_TOKENS == 65_536
     assert default_llm_call_kwargs("zai/glm-5.2")["max_tokens"] == DEFAULT_GLM_5_2_CALL_MAX_TOKENS
     monkeypatch.setenv("HARNESS_LLM_MAX_TOKENS", "8192")
     assert default_llm_call_kwargs("zai/glm-5.2")["max_tokens"] == 8192

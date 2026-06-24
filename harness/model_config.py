@@ -8,7 +8,7 @@ from typing import Any
 
 GLM_5_2_MODEL_NAMES = {"zai/glm-5.2", "glm-5.2"}
 DEFAULT_ZAI_API_BASE = "https://open.bigmodel.cn/api/coding/paas/v4"
-DEFAULT_GLM_5_2_CALL_MAX_TOKENS = 4_096
+DEFAULT_GLM_5_2_CALL_MAX_TOKENS = 65_536
 DEFAULT_GLM_5_2_REASONING_EFFORT = "none"
 DEFAULT_REVIEW_REASONING_EFFORT = "high"
 DEFAULT_FIX_REASONING_EFFORT = "medium"
