@@ -7,6 +7,8 @@ from harbor.agents.terminus_2 import Terminus2
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 
+from harness.snapshot import build_enhanced_instruction
+
 load_dotenv()
 
 
@@ -17,15 +19,12 @@ class AgentHarness(Terminus2):
     def name() -> str:
         return "enhanced-meta-harness"
 
-    def run(
+    async def run(
         self,
         instruction: str,
         environment: BaseEnvironment,
         context: AgentContext,
     ) -> None:
-        """Run the base Terminus-2 loop.
-
-        Policy modules are introduced incrementally and will transform the instruction
-        before delegating to Terminus-2.
-        """
-        return super().run(instruction, environment, context)
+        """Inject harness context, then delegate execution to Terminus-2."""
+        enhanced_instruction = build_enhanced_instruction(instruction, environment)
+        return await super().run(enhanced_instruction, environment, context)
