@@ -7,7 +7,7 @@ import json
 import os
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -49,11 +49,9 @@ class PersistentTracer:
         self.paths.raw.mkdir(parents=True, exist_ok=True)
 
     @classmethod
-    def from_env(cls, *, instruction: str) -> "PersistentTracer":
+    def from_env(cls, *, instruction: str) -> PersistentTracer:
         trace_root = Path(os.getenv("HARNESS_TRACE_DIR", "logs/tracer"))
-        run_id = os.getenv("HARNESS_RUN_ID") or datetime.now(timezone.utc).strftime(
-            "%Y%m%dT%H%M%SZ"
-        )
+        run_id = os.getenv("HARNESS_RUN_ID") or datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         task_name = os.getenv("HARNESS_TASK_NAME") or _infer_task_name(instruction)
         return cls(run_id=run_id, task_name=task_name, trace_root=trace_root)
 

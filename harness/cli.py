@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Annotated
 
 import typer
 from dotenv import load_dotenv
@@ -31,14 +32,16 @@ MIXED10_TASKS = [
     "cancel-async-tasks",
 ]
 
+DEFAULT_ENV_FILE = Path(".env")
+
 
 @app.callback()
 def run(
-    preset: str = typer.Option("mixed10", help="Task preset to run."),
-    task_name: str | None = typer.Option(None, help="Run one specific task name."),
-    all_tasks: bool = typer.Option(False, "--all", help="Run the full dataset."),
-    dry_run: bool = typer.Option(False, help="Print Harbor command(s) without running."),
-    env_file: Path = typer.Option(Path(".env"), help="Path to the environment file."),
+    preset: Annotated[str, typer.Option(help="Task preset to run.")] = "mixed10",
+    task_name: Annotated[str | None, typer.Option(help="Run one specific task name.")] = None,
+    all_tasks: Annotated[bool, typer.Option("--all", help="Run the full dataset.")] = False,
+    dry_run: Annotated[bool, typer.Option(help="Print Harbor command(s) without running.")] = False,
+    env_file: Annotated[Path, typer.Option(help="Path to the environment file.")] = DEFAULT_ENV_FILE,
 ) -> None:
     """Run a Terminal-Bench evaluation through Harbor."""
     load_dotenv(env_file if env_file.exists() else None)
