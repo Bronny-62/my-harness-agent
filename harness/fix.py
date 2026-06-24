@@ -24,6 +24,7 @@ from harness.review import (
     is_delivery_hygiene_issue,
     review_task_trace_with_agent,
 )
+from harness.session import harness_session_id
 from harness.tracer import PersistentTracer
 
 FIX_MAX_TURNS = 4
@@ -135,6 +136,11 @@ class FixSubagentRunner:
                 review_root=self.review_root,
                 model_name=self.model_name,
                 message_history=self.review_messages,
+                session_id=harness_session_id(
+                    run_id=self.run_id,
+                    task_name=self.task_name,
+                    role="review",
+                ),
             )
 
         final_status = current_review.document.review_status
@@ -180,6 +186,12 @@ class FixSubagentRunner:
             llm_call_kwargs=fix_llm_call_kwargs(self.model_name, severity=severity),
             max_turns=FIX_MAX_TURNS,
             suppress_max_turns_warning=True,
+            session_id=harness_session_id(
+                run_id=self.run_id,
+                task_name=self.task_name,
+                role="fix",
+                pass_index=pass_index,
+            ),
             session_name=_fix_session_name(self.run_id, self.task_name, pass_index),
         )
 

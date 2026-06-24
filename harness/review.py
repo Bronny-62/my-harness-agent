@@ -122,6 +122,7 @@ async def review_task_trace_with_agent(
     review_root: Path,
     model_name: str,
     message_history: list[dict[str, str]] | None = None,
+    session_id: str | None = None,
 ) -> ReviewResult:
     """Run deterministic review, then let a GLM review agent refine the same schema."""
     result = review_task_trace(task_dir=task_dir, review_root=review_root)
@@ -144,6 +145,7 @@ async def review_task_trace_with_agent(
         model_name=model_name,
         api_base=resolved_zai_api_base(),
         model_info=default_model_info(model_name),
+        session_id=session_id,
     )
     try:
         timeout_sec = _positive_float_env("HARNESS_REVIEW_TIMEOUT_SEC", DEFAULT_REVIEW_TIMEOUT_SEC)

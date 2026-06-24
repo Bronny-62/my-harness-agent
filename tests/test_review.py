@@ -79,9 +79,12 @@ async def test_review_agent_can_refine_review_json(tmp_path: Path, monkeypatch) 
     class FakeResponse:
         content = '{"review_status":"passed","delivery_risk":"low","issues":[]}'
 
+    captured = {}
+
     class FakeLiteLLM:
         def __init__(self, **kwargs):
             self.kwargs = kwargs
+            captured.update(kwargs)
 
         async def call(self, **kwargs):
             return FakeResponse()
@@ -92,9 +95,11 @@ async def test_review_agent_can_refine_review_json(tmp_path: Path, monkeypatch) 
         review_root=tmp_path / "review",
         model_name="zai/glm-5.2",
         message_history=[],
+        session_id="harness:run:task:review",
     )
 
     assert result.document.review_status == "passed"
+    assert captured["session_id"] == "harness:run:task:review"
     assert (tmp_path / "review" / "run" / "task" / "review_agent.json").exists()
 
 

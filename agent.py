@@ -21,6 +21,7 @@ from harness.model_config import (
 )
 from harness.prompts import render_user_prompt, split_terminus_prompt_template
 from harness.review import review_task_trace_with_agent
+from harness.session import apply_litellm_session_id, harness_session_id
 from harness.snapshot import build_enhanced_instruction
 from harness.tracer import PersistentTracer
 
@@ -42,6 +43,7 @@ class AgentHarness(Terminus2):
         resolved_model_info = model_info or default_model_info(model_name)
         resolved_api_base = resolved_zai_api_base(api_base)
         self._harness_owns_llm_call_kwargs = kwargs.get("llm_call_kwargs") is None
+        self._harness_owns_session_id = kwargs.get("session_id") is None
         if self._harness_owns_llm_call_kwargs:
             default_call_kwargs = default_llm_call_kwargs(model_name)
             if default_call_kwargs:
@@ -72,6 +74,11 @@ class AgentHarness(Terminus2):
             )
         enhanced_instruction = await build_enhanced_instruction(instruction, environment)
         tracer = PersistentTracer.from_env(instruction=instruction)
+        if self._harness_owns_session_id:
+            apply_litellm_session_id(
+                self,
+                harness_session_id(run_id=tracer.run_id, task_name=tracer.task_name, role="main"),
+            )
 
         status = "completed"
         error: str | None = None
@@ -199,6 +206,11 @@ class AgentHarness(Terminus2):
                 review_root=review_root,
                 model_name=self._model_name,
                 message_history=review_messages,
+                session_id=harness_session_id(
+                    run_id=tracer.run_id,
+                    task_name=tracer.task_name,
+                    role="review",
+                ),
             )
             runner = FixSubagentRunner(
                 run_id=tracer.run_id,
