@@ -12,6 +12,7 @@ from harbor.agents.terminus_2 import Terminus2
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 
+from harness.evidence import write_evidence_packet
 from harness.model_config import (
     default_model_info,
     fix_llm_call_kwargs,
@@ -207,6 +208,7 @@ class FixSubagentRunner:
         finally:
             await fix_tracer.write_workspace_manifest(environment)
             fix_tracer.write_trajectory(getattr(fix_agent, "_trajectory_steps", []))
+            write_evidence_packet(fix_tracer.paths.root)
             fix_tracer.write_summary(status=status, context=fix_context, error=error)
         return fix_context, fix_tracer
 

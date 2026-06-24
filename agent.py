@@ -19,6 +19,7 @@ from harness.model_config import (
     default_model_info,
     resolved_zai_api_base,
 )
+from harness.evidence import write_evidence_packet
 from harness.prompts import render_user_prompt, split_terminus_prompt_template
 from harness.review import review_task_trace_with_agent
 from harness.session import apply_litellm_session_id, harness_session_id
@@ -189,6 +190,7 @@ class AgentHarness(Terminus2):
     ) -> None:
         await tracer.write_workspace_manifest(environment)
         tracer.write_trajectory(getattr(self, "_trajectory_steps", []))
+        write_evidence_packet(tracer.paths.root)
         tracer.write_summary(status=status, context=context, error=error)
 
     async def _review_and_fix_if_needed(

@@ -13,6 +13,7 @@ from typing import Literal
 
 from harbor.llms.lite_llm import LiteLLM
 
+from harness.evidence import build_evidence_packet, write_evidence_packet
 from harness.model_config import default_model_info, resolved_zai_api_base, review_llm_call_kwargs
 from harness.report import collect_task_trace_dirs, read_jsonl, write_json, write_markdown
 
@@ -95,6 +96,8 @@ def review_task_trace(*, task_dir: Path, review_root: Path) -> ReviewResult:
         command_records = read_jsonl(task_dir / "commands.jsonl")
     snapshot = _read_text(task_dir / "prompts" / "user.md") or _read_text(task_dir / "snapshot.md")
     workspace_manifest = _read_workspace_manifest_text(task_dir)
+    evidence_packet = build_evidence_packet(task_dir)
+    write_evidence_packet(task_dir)
 
     document = build_review_document(
         task_name=task_name,
@@ -102,6 +105,7 @@ def review_task_trace(*, task_dir: Path, review_root: Path) -> ReviewResult:
         command_records=command_records,
         snapshot=snapshot,
         workspace_manifest=workspace_manifest,
+        evidence_packet=evidence_packet,
     )
 
     run_id = task_dir.parent.name
@@ -124,7 +128,7 @@ async def review_task_trace_with_agent(
     message_history: list[dict[str, str]] | None = None,
     session_id: str | None = None,
 ) -> ReviewResult:
-    """Run deterministic review, then let a GLM review agent refine the same schema."""
+    """Run signal extraction, then let a GLM review agent make the final decision."""
     result = review_task_trace(task_dir=task_dir, review_root=review_root)
     if os.getenv("HARNESS_DISABLE_LLM_REVIEW", "").lower() in {"1", "true", "yes"}:
         return result
@@ -132,8 +136,9 @@ async def review_task_trace_with_agent(
     review_dir = result.markdown_path.parent
     system_prompt = (
         "You are a pre-verifier review agent for Terminal-Bench. "
-        "Judge only from supplied trace evidence, commands, and workspace manifest. "
-        "Fixable delivery hygiene issues must not be passed as harmless. "
+        "You are the final review gate before Harbor verifier runs. "
+        "Judge only from supplied compact evidence, risk signals, and workspace manifest. "
+        "Treat deterministic findings as evidence, not as an automatic decision. "
         "Do not use Harbor verifier results or reward. Return compact JSON only."
     )
     prompt = _build_llm_review_prompt(result.document, task_dir)
@@ -155,7 +160,10 @@ async def review_task_trace_with_agent(
                 message_history=history,
                 response_format=_review_response_schema(),
                 timeout=timeout_sec,
-                **review_llm_call_kwargs(model_name),
+                **review_llm_call_kwargs(
+                    model_name,
+                    instruction=_evidence_task_summary(task_dir),
+                ),
             ),
             timeout=timeout_sec + 5,
         )
@@ -188,11 +196,19 @@ def build_review_document(
     command_records: list[dict[str, object]],
     snapshot: str = "",
     workspace_manifest: str = "",
+    evidence_packet: dict[str, object] | None = None,
 ) -> ReviewDocument:
     text = _combined_review_text(trace_records, command_records, snapshot, workspace_manifest)
     issues: list[ReviewIssue] = []
-    completion_evidence = _completion_evidence(text, command_records, workspace_manifest)
+    evidence_packet = evidence_packet or {}
+    completion_evidence = _completion_evidence(
+        text,
+        command_records,
+        workspace_manifest,
+        evidence_packet=evidence_packet,
+    )
     missing_evidence = _missing_evidence(completion_evidence, command_records)
+    issues.extend(_guard_issues_from_evidence(evidence_packet))
 
     if _has_unresolved_error_signal(text):
         issues.append(
@@ -281,7 +297,7 @@ def build_review_document(
         review_status=_review_status(issues),
         generated_at=datetime.now(UTC).isoformat(),
     )
-    return apply_review_gates(document)
+    return document
 
 
 def render_review_markdown(document: ReviewDocument, task_dir: Path) -> str:
@@ -315,20 +331,18 @@ def render_review_markdown(document: ReviewDocument, task_dir: Path) -> str:
 
 
 def _build_llm_review_prompt(document: ReviewDocument, task_dir: Path) -> str:
-    turns = read_jsonl(task_dir / "turns.jsonl")[-8:]
-    manifest = _read_workspace_manifest_text(task_dir)
+    evidence_packet = build_evidence_packet(task_dir)
     payload = {
-        "deterministic_review": _document_to_dict(document),
-        "recent_turns": turns,
-        "workspace_manifest": manifest,
+        "deterministic_signals": _document_to_dict(document),
+        "evidence_packet": evidence_packet,
     }
     return (
         "Review this candidate completion before Harbor verifier runs. "
-        "Decide whether the workspace can be delivered, needs a precise fix, or should be delivered with risk "
-        "after bounded fixes are exhausted. If an issue describes fixable delivery hygiene such as leftover "
-        "build outputs, temporary files, conflict markers, stale generated artifacts, or directory contents "
-        "that may affect delivery, choose fix_required instead of passed. Do not invent task-specific "
-        "verifier outputs.\n\n"
+        "You are the final review decision gate. Decide whether the workspace can be delivered, "
+        "needs a precise fix, or should be delivered with risk after bounded fixes are exhausted. "
+        "Choose fix_required only when the evidence packet contains a concrete, fixable issue with "
+        "allowed scope and verification. Guard findings must be considered explicitly. Do not invent "
+        "task-specific verifier outputs.\n\n"
         + json.dumps(payload, ensure_ascii=False, indent=2)
     )
 
@@ -401,7 +415,7 @@ def _document_from_llm_payload(base: ReviewDocument, payload: dict[str, object])
     issues = _issues_from_payload(issues_payload) if isinstance(issues_payload, list) else base.issues
     completion_evidence = payload.get("completion_evidence")
     missing_evidence = payload.get("missing_evidence")
-    document = ReviewDocument(
+    return ReviewDocument(
         task_name=base.task_name,
         delivery_risk=risk,  # type: ignore[arg-type]
         issues=issues,
@@ -414,7 +428,6 @@ def _document_from_llm_payload(base: ReviewDocument, payload: dict[str, object])
         review_status=status,  # type: ignore[arg-type]
         generated_at=datetime.now(UTC).isoformat(),
     )
-    return apply_review_gates(document)
 
 
 def apply_review_gates(document: ReviewDocument) -> ReviewDocument:
@@ -623,19 +636,56 @@ def _read_workspace_manifest_text(task_dir: Path) -> str:
     return _read_text(task_dir / "workspace_manifest.md")
 
 
+def _evidence_task_summary(task_dir: Path) -> str:
+    packet = build_evidence_packet(task_dir)
+    summary = packet.get("task_summary")
+    return str(summary or "")
+
+
 def _completion_evidence(
     text: str,
     command_records: list[dict[str, object]],
     workspace_manifest: str,
+    *,
+    evidence_packet: dict[str, object] | None = None,
 ) -> list[str]:
     evidence: list[str] = []
+    evidence_packet = evidence_packet or {}
     if any(str(record.get("function_name")) == "mark_task_complete" for record in command_records):
         evidence.append("task completion was confirmed")
     if _has_validation_signal(command_records, text):
         evidence.append("validation command or state check observed")
+    packet_validation = evidence_packet.get("validation_evidence")
+    if isinstance(packet_validation, list) and packet_validation:
+        evidence.append("compact evidence packet contains validation evidence")
     if _has_workspace_state_signal(workspace_manifest, text):
         evidence.append("workspace artifact/state evidence observed")
     return evidence
+
+
+def _guard_issues_from_evidence(evidence_packet: dict[str, object]) -> list[ReviewIssue]:
+    findings = evidence_packet.get("guard_findings")
+    if not isinstance(findings, list):
+        return []
+    issues: list[ReviewIssue] = []
+    for index, finding in enumerate(findings, start=1):
+        if not isinstance(finding, dict):
+            continue
+        severity = finding.get("severity") if finding.get("severity") in {"low", "medium", "high"} else "medium"
+        issues.append(
+            ReviewIssue(
+                id=str(finding.get("id") or f"guard-finding-{index}"),
+                severity=severity,  # type: ignore[arg-type]
+                evidence=str(finding.get("evidence") or ""),
+                why_it_matters=str(finding.get("why_it_matters") or ""),
+                fixable=False,
+                required_fix=str(finding.get("recommendation") or "Review the suspicious action."),
+                verification="Confirm the final delivery evidence does not depend on this suspicious signal.",
+                root_cause="anti-hack guard finding",
+                allowed_scope="review-only unless the review agent identifies a precise workspace repair",
+            )
+        )
+    return issues
 
 
 def _missing_evidence(
@@ -645,7 +695,10 @@ def _missing_evidence(
     missing: list[str] = []
     if "task completion was confirmed" not in completion_evidence:
         missing.append("confirmed task completion")
-    if "validation command or state check observed" not in completion_evidence:
+    if (
+        "validation command or state check observed" not in completion_evidence
+        and "compact evidence packet contains validation evidence" not in completion_evidence
+    ):
         missing.append("narrow validation or state check")
     if not command_records:
         missing.append("recorded command trajectory")
@@ -726,10 +779,9 @@ def _has_large_output_risk(trace_records: list[dict[str, object]]) -> bool:
 
 
 def _review_status(issues: list[ReviewIssue]) -> ReviewStatus:
-    actionable = [issue for issue in issues if issue.fixable and issue.severity in {"high", "medium"}]
-    if actionable:
-        return "fix_required"
     if any(issue.severity == "high" for issue in issues):
+        return "deliver_with_risk"
+    if any(issue.severity == "medium" for issue in issues):
         return "deliver_with_risk"
     return "passed"
 
@@ -739,9 +791,11 @@ def _delivery_risk(
     missing_evidence: list[str],
     status: ReviewStatus,
 ) -> DeliveryRisk:
-    if status == "deliver_with_risk" or any(issue.severity == "high" for issue in issues):
+    if any(issue.severity == "high" for issue in issues):
         return "high"
     if missing_evidence or any(issue.severity == "medium" for issue in issues):
+        return "medium"
+    if status == "deliver_with_risk":
         return "medium"
     return "low"
 
