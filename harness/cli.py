@@ -32,6 +32,16 @@ MIXED10_TASKS = [
     "cancel-async-tasks",
 ]
 
+LIGHTWEIGHT_TASKS = [
+    "polyglot-rust-c",
+    "write-compressor",
+]
+
+PRESET_TASKS = {
+    "mixed10": MIXED10_TASKS,
+    "light2": LIGHTWEIGHT_TASKS,
+}
+
 DEFAULT_ENV_FILE = Path(".env")
 
 
@@ -79,9 +89,9 @@ def _select_tasks(*, preset: str, task_name: str | None, all_tasks: bool) -> lis
         return []
     if task_name:
         return [task_name]
-    if preset != "mixed10":
-        raise typer.BadParameter("Only the mixed10 preset is defined in the first release.")
-    return list(MIXED10_TASKS)
+    if preset not in PRESET_TASKS:
+        raise typer.BadParameter(f"Unknown preset {preset!r}. Available presets: mixed10, light2.")
+    return list(PRESET_TASKS[preset])
 
 
 def _build_command(*, task: str | None, env_file: Path) -> list[str]:

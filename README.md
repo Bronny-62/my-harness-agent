@@ -52,10 +52,10 @@ Smoke test the Harbor import path:
 uv run python scripts/smoke_import.py
 ```
 
-Dry-run one task:
+Dry-run the lightweight validation preset:
 
 ```bash
-uv run harness-eval --task-name fix-git --dry-run
+uv run harness-eval --preset light2 --dry-run
 ```
 
 Run the required mixed 10-task evaluation:
@@ -75,6 +75,13 @@ uv run harbor run \
 ```
 
 ## Evaluation Preset
+
+`light2` runs the current lightweight validation pair:
+
+```text
+polyglot-rust-c
+write-compressor
+```
 
 `mixed10` runs:
 
