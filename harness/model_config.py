@@ -6,10 +6,12 @@ import os
 from copy import deepcopy
 from typing import Any
 
+from harness.reasoning import reasoning_policy_for_instruction
+
 GLM_5_2_MODEL_NAMES = {"zai/glm-5.2", "glm-5.2"}
 DEFAULT_ZAI_API_BASE = "https://open.bigmodel.cn/api/coding/paas/v4"
 DEFAULT_GLM_5_2_CALL_MAX_TOKENS = 65_536
-DEFAULT_GLM_5_2_REASONING_EFFORT = "none"
+DEFAULT_GLM_5_2_REASONING_EFFORT = "high"
 DEFAULT_REVIEW_REASONING_EFFORT = "high"
 DEFAULT_FIX_REASONING_EFFORT = "medium"
 REASONING_EFFORT_VALUES = {"max", "xhigh", "high", "medium", "low", "minimal", "none"}
@@ -30,42 +32,57 @@ def default_model_info(model_name: str | None) -> dict[str, Any] | None:
     return None
 
 
-def default_llm_call_kwargs(model_name: str | None) -> dict[str, Any]:
+def default_llm_call_kwargs(model_name: str | None, *, instruction: str | None = None) -> dict[str, Any]:
     """Return safe default per-call limits without changing provider metadata."""
     if model_name not in GLM_5_2_MODEL_NAMES:
         return {}
+    policy = reasoning_policy_for_instruction(instruction)
     return {
         "max_tokens": _positive_int_env("HARNESS_LLM_MAX_TOKENS", DEFAULT_GLM_5_2_CALL_MAX_TOKENS),
-        "reasoning_effort": default_reasoning_effort(model_name),
+        "reasoning_effort": default_reasoning_effort(
+            model_name,
+            default=policy.main_reasoning_effort,
+        ),
         "allowed_openai_params": ["reasoning_effort"],
     }
 
 
-def review_llm_call_kwargs(model_name: str | None) -> dict[str, Any]:
+def review_llm_call_kwargs(model_name: str | None, *, instruction: str | None = None) -> dict[str, Any]:
     """Return a slightly deeper reasoning profile for self-review."""
-    kwargs = default_llm_call_kwargs(model_name)
+    kwargs = default_llm_call_kwargs(model_name, instruction=instruction)
     if model_name in GLM_5_2_MODEL_NAMES:
+        policy = reasoning_policy_for_instruction(instruction)
         kwargs["reasoning_effort"] = _reasoning_env(
             "HARNESS_REVIEW_REASONING_EFFORT",
-            DEFAULT_REVIEW_REASONING_EFFORT,
+            policy.review_reasoning_effort or DEFAULT_REVIEW_REASONING_EFFORT,
         )
     return kwargs
 
 
-def fix_llm_call_kwargs(model_name: str | None, *, severity: str = "medium") -> dict[str, Any]:
+def fix_llm_call_kwargs(
+    model_name: str | None,
+    *,
+    severity: str = "medium",
+    instruction: str | None = None,
+) -> dict[str, Any]:
     """Return fix-agent call kwargs tuned to the review issue severity."""
-    kwargs = default_llm_call_kwargs(model_name)
+    kwargs = default_llm_call_kwargs(model_name, instruction=instruction)
     if model_name in GLM_5_2_MODEL_NAMES:
-        default = "high" if severity == "high" else DEFAULT_FIX_REASONING_EFFORT
+        policy = reasoning_policy_for_instruction(instruction)
+        default = "high" if severity == "high" else policy.fix_reasoning_effort
         kwargs["reasoning_effort"] = _reasoning_env("HARNESS_FIX_REASONING_EFFORT", default)
     return kwargs
 
 
-def default_reasoning_effort(model_name: str | None) -> str | None:
+def default_reasoning_effort(
+    model_name: str | None,
+    *,
+    default: str = DEFAULT_GLM_5_2_REASONING_EFFORT,
+) -> str | None:
     """Return a runtime reasoning effort tuned for benchmark agent loops."""
     if model_name not in GLM_5_2_MODEL_NAMES:
         return None
-    return _reasoning_env("HARNESS_REASONING_EFFORT", DEFAULT_GLM_5_2_REASONING_EFFORT)
+    return _reasoning_env("HARNESS_REASONING_EFFORT", default)
 
 
 def resolved_zai_api_base(api_base: str | None = None) -> str:

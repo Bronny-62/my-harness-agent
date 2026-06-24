@@ -28,6 +28,7 @@ def test_agent_injects_glm_model_info(tmp_path, monkeypatch) -> None:
     assert agent._llm_call_kwargs["max_tokens"] == DEFAULT_GLM_5_2_CALL_MAX_TOKENS  # noqa: SLF001
     assert agent._llm_call_kwargs["reasoning_effort"] == DEFAULT_GLM_5_2_REASONING_EFFORT  # noqa: SLF001
     assert agent._llm_call_kwargs["allowed_openai_params"] == ["reasoning_effort"]  # noqa: SLF001
+    assert DEFAULT_GLM_5_2_REASONING_EFFORT != "none"
 
 
 def test_agent_preserves_explicit_model_info(tmp_path) -> None:
@@ -52,6 +53,16 @@ def test_glm_call_limit_is_available_and_configurable(monkeypatch) -> None:
     monkeypatch.setenv("HARNESS_LLM_MAX_TOKENS", "8192")
     assert default_llm_call_kwargs("zai/glm-5.2")["max_tokens"] == 8192
     assert default_llm_call_kwargs("openai/gpt-5") == {}
+
+
+def test_glm_long_horizon_reasoning_can_escalate(monkeypatch) -> None:
+    monkeypatch.delenv("HARNESS_REASONING_EFFORT", raising=False)
+    kwargs = default_llm_call_kwargs(
+        "zai/glm-5.2",
+        instruction="Implement a complete end-to-end fix across multiple files and integration tests.",
+    )
+    assert kwargs["max_tokens"] == DEFAULT_GLM_5_2_CALL_MAX_TOKENS
+    assert kwargs["reasoning_effort"] == "max"
 
 
 def test_agent_preserves_explicit_llm_call_kwargs(tmp_path) -> None:

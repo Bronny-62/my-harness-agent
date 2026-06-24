@@ -41,7 +41,8 @@ class AgentHarness(Terminus2):
     ) -> None:
         resolved_model_info = model_info or default_model_info(model_name)
         resolved_api_base = resolved_zai_api_base(api_base)
-        if kwargs.get("llm_call_kwargs") is None:
+        self._harness_owns_llm_call_kwargs = kwargs.get("llm_call_kwargs") is None
+        if self._harness_owns_llm_call_kwargs:
             default_call_kwargs = default_llm_call_kwargs(model_name)
             if default_call_kwargs:
                 kwargs["llm_call_kwargs"] = default_call_kwargs
@@ -64,6 +65,11 @@ class AgentHarness(Terminus2):
         context: AgentContext,
     ) -> None:
         """Inject harness context, then delegate execution to Terminus-2."""
+        if self._harness_owns_llm_call_kwargs:
+            self._llm_call_kwargs = default_llm_call_kwargs(
+                self._model_name,
+                instruction=instruction,
+            )
         enhanced_instruction = await build_enhanced_instruction(instruction, environment)
         tracer = PersistentTracer.from_env(instruction=instruction)
 
