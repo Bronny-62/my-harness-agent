@@ -50,6 +50,7 @@ class PersistentTracer:
         )
         self.paths.prompts.mkdir(parents=True, exist_ok=True)
         self.paths.raw.mkdir(parents=True, exist_ok=True)
+        self.paths.runtime_events_jsonl.touch(exist_ok=True)
 
     @classmethod
     def from_env(cls, *, instruction: str) -> PersistentTracer:

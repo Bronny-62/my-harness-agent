@@ -31,8 +31,10 @@ def test_tracer_writes_repo_local_records(tmp_path) -> None:
     tracer.write_summary(status="completed", context=AgentContext())
 
     trace_path = tmp_path / "run" / "task" / "turns.jsonl"
+    events_path = tmp_path / "run" / "task" / "runtime_events.jsonl"
     prompts_dir = tmp_path / "run" / "task" / "prompts"
     assert trace_path.exists()
+    assert events_path.exists()
     assert (prompts_dir / "system.md").read_text(encoding="utf-8") == "Stable rules\n"
     assert "Task Description:" in (prompts_dir / "user.md").read_text(encoding="utf-8")
     first = json.loads(trace_path.read_text(encoding="utf-8").splitlines()[0])
