@@ -46,7 +46,7 @@ def reasoning_policy_for_instruction(instruction: str | None = None) -> Reasonin
         "concurrent",
     )
 
-    main_effort = "max" if horizon == "long" or high_risk else "high"
+    main_effort = "none"
     review_effort = "max" if horizon == "long" or high_risk else "high"
     fix_effort = "high" if high_risk or horizon == "long" else "medium"
     snapshot_chars = {"short": 6_000, "medium": 8_000, "long": 12_000}[horizon]

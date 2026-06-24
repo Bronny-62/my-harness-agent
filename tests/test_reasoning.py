@@ -1,21 +1,21 @@
 from harness.reasoning import classify_horizon, classify_task_type, reasoning_policy_for_instruction
 
 
-def test_reasoning_policy_defaults_to_high_not_none() -> None:
+def test_reasoning_policy_keeps_main_fast_by_default() -> None:
     policy = reasoning_policy_for_instruction("Fix the git repository state.")
-    assert policy.main_reasoning_effort == "high"
+    assert policy.main_reasoning_effort == "none"
     assert policy.review_reasoning_effort == "high"
     assert policy.fix_max_passes == 2
 
 
-def test_reasoning_policy_raises_long_horizon_tasks_to_max() -> None:
+def test_reasoning_policy_keeps_long_horizon_main_fast() -> None:
     instruction = (
         "Implement a complete end-to-end fix across multiple files, debug the failing service, "
         "run integration validation, and optimize the final behavior."
     )
     policy = reasoning_policy_for_instruction(instruction)
     assert policy.horizon == "long"
-    assert policy.main_reasoning_effort == "max"
+    assert policy.main_reasoning_effort == "none"
     assert policy.review_reasoning_effort == "max"
     assert policy.fix_max_passes == 3
 

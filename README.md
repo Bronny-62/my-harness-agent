@@ -48,14 +48,17 @@ output, and Z.AI's published input/cache-read/output token costs. The runtime
 still uses the Terminus-2 + LiteLLM call chain. Runtime calls use
 `HARNESS_LLM_MAX_TOKENS=65536` by default, matching Z.AI's official GLM-5.2
 default output budget while staying below the 131072 maximum.
-`HARNESS_REASONING_EFFORT` defaults to adaptive GLM-5.2 policy: main agent uses
-`high` by default and escalates long-horizon or high-risk tasks to `max`. Review
-uses `high`/`max`; fix uses `medium`/`high` based on issue severity and task
-risk. Main agent LLM calls are bounded by
-`HARNESS_MAIN_LLM_TIMEOUT_SEC=180` by default. If a main call times out, Harness
-records a runtime event and retries once with
-`HARNESS_TIMEOUT_FALLBACK_REASONING_EFFORT=medium` while keeping
-`HARNESS_LLM_MAX_TOKENS=65536`.
+`HARNESS_REASONING_EFFORT` defaults to `none` so the main agent stays responsive
+and uses tools quickly. Task-shape policy no longer escalates main reasoning for
+long-horizon work. Review uses `high`/`max`; fix uses `medium`/`high` based on
+issue severity and task risk. Main agent LLM calls are bounded by
+`HARNESS_MAIN_LLM_TIMEOUT_SEC=180` and capped by the conservative outer deadline
+guard `HARNESS_AGENT_BUDGET_SEC=750` with
+`HARNESS_AGENT_DEADLINE_RESERVE_SEC=90`. If a main call times out, Harness
+records a runtime event and retries once with reasoning lowered by one step
+(`none` remains `none`) while keeping `HARNESS_LLM_MAX_TOKENS=65536`. If the
+fallback also times out, the main loop finalizes early so trace/review/fix can
+proceed before Harbor's outer agent timeout.
 
 Smoke test the Harbor import path:
 
