@@ -1,5 +1,10 @@
 from agent import AgentHarness
-from harness.model_config import GLM_5_2_MODEL_INFO, default_model_info
+from harness.model_config import (
+    DEFAULT_GLM_5_2_CALL_MAX_TOKENS,
+    GLM_5_2_MODEL_INFO,
+    default_llm_call_kwargs,
+    default_model_info,
+)
 
 
 def test_glm_model_info_is_available() -> None:
@@ -12,6 +17,7 @@ def test_agent_injects_glm_model_info(tmp_path) -> None:
     agent = AgentHarness(logs_dir=tmp_path, model_name="zai/glm-5.2")
     assert agent._llm.get_model_context_limit() == 1_000_000  # noqa: SLF001
     assert agent._llm.get_model_output_limit() == 131_072  # noqa: SLF001
+    assert agent._llm_call_kwargs["max_tokens"] == DEFAULT_GLM_5_2_CALL_MAX_TOKENS  # noqa: SLF001
 
 
 def test_agent_preserves_explicit_model_info(tmp_path) -> None:
@@ -27,3 +33,21 @@ def test_agent_preserves_explicit_model_info(tmp_path) -> None:
     )
     assert agent._llm.get_model_context_limit() == 123  # noqa: SLF001
     assert agent._llm.get_model_output_limit() == 45  # noqa: SLF001
+
+
+def test_glm_call_limit_is_available_and_configurable(monkeypatch) -> None:
+    assert default_llm_call_kwargs("zai/glm-5.2") == {
+        "max_tokens": DEFAULT_GLM_5_2_CALL_MAX_TOKENS
+    }
+    monkeypatch.setenv("HARNESS_LLM_MAX_TOKENS", "4096")
+    assert default_llm_call_kwargs("zai/glm-5.2") == {"max_tokens": 4096}
+    assert default_llm_call_kwargs("openai/gpt-5") == {}
+
+
+def test_agent_preserves_explicit_llm_call_kwargs(tmp_path) -> None:
+    agent = AgentHarness(
+        logs_dir=tmp_path,
+        model_name="zai/glm-5.2",
+        llm_call_kwargs={"max_tokens": 1234, "extra_body": {"demo": True}},
+    )
+    assert agent._llm_call_kwargs == {"max_tokens": 1234, "extra_body": {"demo": True}}  # noqa: SLF001

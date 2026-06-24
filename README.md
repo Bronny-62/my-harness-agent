@@ -42,7 +42,9 @@ HARBOR_MODEL=zai/glm-5.2
 `AgentHarness` automatically supplies LiteLLM metadata for `zai/glm-5.2`
 when the caller has not provided `model_info`: 1M input context, 128K maximum
 output, and Z.AI's published input/cache-read/output token costs. The runtime
-still uses the Terminus-2 + LiteLLM call chain.
+still uses the Terminus-2 + LiteLLM call chain. Runtime calls are additionally
+bounded by `HARNESS_LLM_MAX_TOKENS=8192` by default so GLM reasoning cannot
+consume the full official output cap during one turn.
 
 Smoke test the Harbor import path:
 

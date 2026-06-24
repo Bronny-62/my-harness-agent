@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import os
 from copy import deepcopy
 from typing import Any
 
 GLM_5_2_MODEL_NAMES = {"zai/glm-5.2", "glm-5.2"}
+DEFAULT_GLM_5_2_CALL_MAX_TOKENS = 8192
 
 GLM_5_2_MODEL_INFO: dict[str, Any] = {
     "max_input_tokens": 1_000_000,
@@ -21,3 +23,21 @@ def default_model_info(model_name: str | None) -> dict[str, Any] | None:
     if model_name in GLM_5_2_MODEL_NAMES:
         return deepcopy(GLM_5_2_MODEL_INFO)
     return None
+
+
+def default_llm_call_kwargs(model_name: str | None) -> dict[str, Any]:
+    """Return safe default per-call limits without changing provider metadata."""
+    if model_name not in GLM_5_2_MODEL_NAMES:
+        return {}
+    return {"max_tokens": _positive_int_env("HARNESS_LLM_MAX_TOKENS", DEFAULT_GLM_5_2_CALL_MAX_TOKENS)}
+
+
+def _positive_int_env(name: str, default: int) -> int:
+    value = os.getenv(name)
+    if not value:
+        return default
+    try:
+        parsed = int(value)
+    except ValueError:
+        return default
+    return parsed if parsed > 0 else default

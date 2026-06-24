@@ -12,7 +12,7 @@ from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 
 from harness.fix import FixRunResult, FixSubagentRunner
-from harness.model_config import default_model_info
+from harness.model_config import default_llm_call_kwargs, default_model_info
 from harness.review import review_task_trace
 from harness.snapshot import build_enhanced_instruction
 from harness.tracer import PersistentTracer
@@ -34,6 +34,10 @@ class AgentHarness(Terminus2):
     ) -> None:
         resolved_model_info = model_info or default_model_info(model_name)
         resolved_api_base = api_base or os.getenv("ZAI_API_BASE") or None
+        if kwargs.get("llm_call_kwargs") is None:
+            default_call_kwargs = default_llm_call_kwargs(model_name)
+            if default_call_kwargs:
+                kwargs["llm_call_kwargs"] = default_call_kwargs
         super().__init__(
             logs_dir=logs_dir,
             model_name=model_name,
