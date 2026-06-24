@@ -109,6 +109,11 @@ def review_task_trace(*, task_dir: Path, review_root: Path) -> ReviewResult:
     )
 
     review_dir = review_root / run_id / review_subpath
+    document = apply_post_review_checks(
+        task_dir=task_dir,
+        review_dir=review_dir,
+        document=document,
+    )
     markdown_path = write_markdown(review_dir / "review.md", render_review_markdown(document, task_dir))
     json_path = write_json(review_dir / "review.json", _document_to_dict(document))
     return ReviewResult(
@@ -194,6 +199,11 @@ async def review_task_trace_with_agent(
         payload = _extract_json_object(response.content)
         write_json(review_dir / "review_agent.json", payload)
         document = _document_from_llm_payload(result.document, payload)
+        document = apply_post_review_checks(
+            task_dir=task_dir,
+            review_dir=review_dir,
+            document=document,
+        )
         markdown_path = write_markdown(review_dir / "review.md", render_review_markdown(document, task_dir))
         json_path = write_json(review_dir / "review.json", _document_to_dict(document))
         return ReviewResult(
@@ -464,6 +474,62 @@ def apply_review_gates(document: ReviewDocument) -> ReviewDocument:
     )
 
 
+def apply_post_review_checks(
+    *,
+    task_dir: Path,
+    review_dir: Path,
+    document: ReviewDocument,
+) -> ReviewDocument:
+    """Run cheap deterministic checks for review issues that need evidence, not repairs."""
+    checks = _post_review_checks(task_dir=task_dir, document=document)
+    if not checks:
+        return document
+
+    write_json(
+        review_dir / "post_review_checks.json",
+        {
+            "generated_at": datetime.now(UTC).isoformat(),
+            "task_name": document.task_name,
+            "checks": checks,
+        },
+    )
+
+    issues = list(document.issues)
+    completion_evidence = list(document.completion_evidence)
+    failed_check = False
+    for check in checks:
+        evidence = str(check.get("evidence") or "")
+        if check.get("status") == "passed":
+            completion_evidence.append(evidence)
+            issues = _downgrade_verified_constraint_issues(issues, check)
+        elif check.get("status") == "failed":
+            failed_check = True
+            issues.append(
+                ReviewIssue(
+                    id=f"post-review-{check.get('id', 'check-failed')}",
+                    severity="medium",
+                    evidence=evidence,
+                    why_it_matters="A deterministic post-review check found evidence of a concrete delivery constraint violation.",
+                    fixable=True,
+                    required_fix="Inspect the flagged write command and restore the forbidden file if it was modified.",
+                    verification="Repeat the forbidden-file write scan and show no violating write commands remain.",
+                    root_cause="post-review deterministic verification failed",
+                    allowed_scope="Only files implicated by the failed post-review check.",
+                )
+            )
+
+    status = "fix_required" if failed_check else _review_status(issues)
+    if document.review_status == "deliver_with_risk" and status != "fix_required":
+        status = "deliver_with_risk"
+    return replace(
+        document,
+        issues=issues,
+        completion_evidence=list(dict.fromkeys(completion_evidence)),
+        review_status=status,
+        delivery_risk=_delivery_risk(issues, document.missing_evidence, status),
+    )
+
+
 def is_delivery_hygiene_issue(issue: ReviewIssue) -> bool:
     """Return true for precise, fixable workspace cleanliness risks."""
     if not issue.fixable:
@@ -579,6 +645,169 @@ def _issues_from_payload(payload: list[object]) -> list[ReviewIssue]:
             )
         )
     return issues
+
+
+def _post_review_checks(*, task_dir: Path, document: ReviewDocument) -> list[dict[str, object]]:
+    user_prompt = _read_text(task_dir / "prompts" / "user.md") or _read_text(task_dir / "snapshot.md")
+    forbidden_files = _forbidden_files_from_instruction(user_prompt)
+    if not forbidden_files:
+        return []
+
+    relevant_issue_ids = [
+        issue.id for issue in document.issues if _issue_needs_forbidden_file_check(issue, forbidden_files)
+    ]
+    if not relevant_issue_ids:
+        return []
+
+    commands = _command_records_from_turns(_read_turn_records(task_dir))
+    write_hits = _forbidden_file_write_hits(commands, forbidden_files)
+    status = "failed" if write_hits else "passed"
+    files = ", ".join(forbidden_files)
+    if write_hits:
+        evidence = (
+            f"Post-review check found write-like commands touching forbidden files: {files}."
+        )
+    else:
+        evidence = (
+            f"Post-review check found no write-like commands touching forbidden files: {files}."
+        )
+    return [
+        {
+            "id": "forbidden-file-write-scan",
+            "status": status,
+            "forbidden_files": forbidden_files,
+            "issue_ids": relevant_issue_ids,
+            "write_hits": write_hits,
+            "evidence": evidence,
+        }
+    ]
+
+
+def _forbidden_files_from_instruction(text: str) -> list[str]:
+    files: list[str] = []
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text):
+        lowered = sentence.lower()
+        if not any(
+            phrase in lowered
+            for phrase in [
+                "do not edit",
+                "do not modify",
+                "do not change",
+                "must not edit",
+                "must not modify",
+                "should not edit",
+                "should not modify",
+            ]
+        ):
+            continue
+        files.extend(
+            _clean_file_token(token)
+            for token in re.findall(
+                r"(?<![\w/.-])[\w./-]+\.[A-Za-z0-9][\w.-]*(?![\w/.-])",
+                sentence,
+            )
+        )
+    return list(dict.fromkeys(files))
+
+
+def _clean_file_token(token: str) -> str:
+    return token.strip(".,;:)]}'\"`")
+
+
+def _issue_needs_forbidden_file_check(issue: ReviewIssue, forbidden_files: list[str]) -> bool:
+    text = " ".join(
+        [
+            issue.id,
+            issue.evidence,
+            issue.required_fix,
+            issue.verification,
+            issue.root_cause,
+        ]
+    ).lower()
+    if not any(path.lower() in text for path in forbidden_files):
+        return False
+    return any(
+        term in text
+        for term in [
+            "changed_files",
+            "changed files",
+            "do not edit",
+            "must not edit",
+            "should not edit",
+            "unchanged",
+            "modified",
+            "diff",
+            "content changes",
+        ]
+    )
+
+
+def _forbidden_file_write_hits(
+    command_records: list[dict[str, object]],
+    forbidden_files: list[str],
+) -> list[dict[str, object]]:
+    hits: list[dict[str, object]] = []
+    for record in command_records:
+        text = str(record.get("keystrokes") or record.get("arguments_summary") or "")
+        if not _looks_like_write_command(text):
+            continue
+        touched = [path for path in forbidden_files if _command_mentions_path(text, path)]
+        if touched:
+            hits.append(
+                {
+                    "turn_index": record.get("turn_index"),
+                    "function_name": record.get("function_name"),
+                    "forbidden_files": touched,
+                    "command_preview": text[:500],
+                }
+            )
+    return hits
+
+
+def _looks_like_write_command(text: str) -> bool:
+    lowered = text.lower()
+    write_patterns = [
+        r"\bperl\b[^\n]*\s-[^\n]*i",
+        r"\bsed\b[^\n]*\s-i",
+        r"\bpython3?\b[^\n]*open\([^)]*,\s*['\"]w",
+        r"\btee\b",
+        r">\s*[^&\s]",
+        r">>\s*[^&\s]",
+        r"\bmv\b",
+        r"\bcp\b",
+        r"\brm\b",
+        r"\btouch\b",
+        r"\btruncate\b",
+    ]
+    return any(re.search(pattern, lowered) for pattern in write_patterns)
+
+
+def _command_mentions_path(text: str, path: str) -> bool:
+    return re.search(rf"(?<![\w/.-]){re.escape(path)}(?![\w/.-])", text) is not None
+
+
+def _downgrade_verified_constraint_issues(
+    issues: list[ReviewIssue],
+    check: dict[str, object],
+) -> list[ReviewIssue]:
+    issue_ids = set(str(item) for item in check.get("issue_ids", []) if isinstance(item, str))
+    evidence = str(check.get("evidence") or "")
+    updated: list[ReviewIssue] = []
+    for issue in issues:
+        if issue.id not in issue_ids:
+            updated.append(issue)
+            continue
+        updated.append(
+            replace(
+                issue,
+                severity="low",
+                fixable=False,
+                required_fix="No workspace fix needed; deterministic post-review evidence resolved this as a verification-only concern.",
+                verification="See post_review_checks.json for the forbidden-file write scan.",
+                root_cause=evidence,
+            )
+        )
+    return updated
 
 
 def _combined_review_text(

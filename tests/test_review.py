@@ -255,3 +255,137 @@ async def test_review_agent_timeout_falls_back_to_deterministic_review(
 
     assert result.document.review_status == "passed"
     assert (tmp_path / "review" / "run" / "task" / "review_agent_error.txt").exists()
+
+
+@pytest.mark.asyncio
+async def test_post_review_check_downgrades_forbidden_file_false_positive(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    task_dir = tmp_path / "tracer" / "run" / "overfull-hbox"
+    task_dir.mkdir(parents=True)
+    (task_dir / "prompts").mkdir()
+    (task_dir / "prompts" / "user.md").write_text(
+        "Only replace words in input.tex with synonyms. Do not edit main.tex or synonyms.txt.",
+        encoding="utf-8",
+    )
+    (task_dir / "turns.jsonl").write_text(
+        '{"message_summary":"verify", "observation_summary":"pdflatex passed",'
+        '"commands":['
+        '{"function_name":"bash_command","arguments_summary":"sed -n 1,80p main.tex; sed -n 1,80p synonyms.txt"},'
+        '{"function_name":"bash_command","arguments_summary":"perl -0pi -e s/a/b/g input.tex"},'
+        '{"function_name":"bash_command","arguments_summary":"pdflatex main.tex && grep -n Overfull main.log"},'
+        '{"function_name":"mark_task_complete","arguments_summary":"{}"}]}\n',
+        encoding="utf-8",
+    )
+    (task_dir / "workspace_manifest.json").write_text(
+        '{"git_status":"(non-git workspace)",'
+        '"changed_files":["./input.tex","./main.tex","./synonyms.txt"]}\n',
+        encoding="utf-8",
+    )
+
+    class FakeResponse:
+        content = """
+        {
+          "review_status": "deliver_with_risk",
+          "delivery_risk": "medium",
+          "issues": [
+            {
+              "id": "changed-files-main-tex-synonyms",
+              "severity": "medium",
+              "evidence": "changed_files list includes ./main.tex and ./synonyms.txt, but the task says do not edit main.tex or synonyms.txt.",
+              "why_it_matters": "Forbidden files must remain unchanged.",
+              "fixable": true,
+              "required_fix": "Run a diff to confirm main.tex and synonyms.txt are unchanged.",
+              "verification": "Confirm no content changes exist."
+            }
+          ]
+        }
+        """
+
+    class FakeLiteLLM:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        async def call(self, **kwargs):
+            return FakeResponse()
+
+    monkeypatch.setattr("harness.review.LiteLLM", FakeLiteLLM)
+    result = await review_task_trace_with_agent(
+        task_dir=task_dir,
+        review_root=tmp_path / "review",
+        model_name="zai/glm-5.2",
+        message_history=[],
+    )
+
+    issue = result.document.issues[0]
+    assert issue.id == "changed-files-main-tex-synonyms"
+    assert issue.severity == "low"
+    assert not issue.fixable
+    assert any(
+        "Post-review check found no write-like commands" in item
+        for item in result.document.completion_evidence
+    )
+    assert (tmp_path / "review" / "run" / "overfull-hbox" / "post_review_checks.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_post_review_check_forces_fix_when_forbidden_file_was_written(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    task_dir = tmp_path / "tracer" / "run" / "task"
+    task_dir.mkdir(parents=True)
+    (task_dir / "prompts").mkdir()
+    (task_dir / "prompts" / "user.md").write_text(
+        "Update input.tex only. Do not edit main.tex.",
+        encoding="utf-8",
+    )
+    (task_dir / "turns.jsonl").write_text(
+        '{"message_summary":"done","observation_summary":"pdflatex passed",'
+        '"commands":['
+        '{"function_name":"bash_command","arguments_summary":"sed -i s/a/b/g main.tex"},'
+        '{"function_name":"mark_task_complete","arguments_summary":"{}"}]}\n',
+        encoding="utf-8",
+    )
+    (task_dir / "workspace_manifest.json").write_text(
+        '{"git_status":"(non-git workspace)","changed_files":["./main.tex"]}\n',
+        encoding="utf-8",
+    )
+
+    class FakeResponse:
+        content = """
+        {
+          "review_status": "deliver_with_risk",
+          "delivery_risk": "medium",
+          "issues": [
+            {
+              "id": "changed-files-main-tex",
+              "severity": "medium",
+              "evidence": "changed_files list includes ./main.tex, but the task says do not edit main.tex.",
+              "why_it_matters": "Forbidden files must remain unchanged.",
+              "fixable": true,
+              "required_fix": "Restore main.tex.",
+              "verification": "Show main.tex is unchanged."
+            }
+          ]
+        }
+        """
+
+    class FakeLiteLLM:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        async def call(self, **kwargs):
+            return FakeResponse()
+
+    monkeypatch.setattr("harness.review.LiteLLM", FakeLiteLLM)
+    result = await review_task_trace_with_agent(
+        task_dir=task_dir,
+        review_root=tmp_path / "review",
+        model_name="zai/glm-5.2",
+        message_history=[],
+    )
+
+    assert result.document.review_status == "fix_required"
+    assert any(issue.id == "post-review-forbidden-file-write-scan" for issue in result.document.issues)
