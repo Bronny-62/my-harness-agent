@@ -8,6 +8,8 @@ from typing import Any
 
 GLM_5_2_MODEL_NAMES = {"zai/glm-5.2", "glm-5.2"}
 DEFAULT_GLM_5_2_CALL_MAX_TOKENS = 4096
+DEFAULT_GLM_5_2_REASONING_EFFORT = "minimal"
+REASONING_EFFORT_VALUES = {"max", "xhigh", "high", "medium", "low", "minimal", "none"}
 
 GLM_5_2_MODEL_INFO: dict[str, Any] = {
     "max_input_tokens": 1_000_000,
@@ -30,6 +32,14 @@ def default_llm_call_kwargs(model_name: str | None) -> dict[str, Any]:
     if model_name not in GLM_5_2_MODEL_NAMES:
         return {}
     return {"max_tokens": _positive_int_env("HARNESS_LLM_MAX_TOKENS", DEFAULT_GLM_5_2_CALL_MAX_TOKENS)}
+
+
+def default_reasoning_effort(model_name: str | None) -> str | None:
+    """Return a runtime reasoning effort tuned for benchmark agent loops."""
+    if model_name not in GLM_5_2_MODEL_NAMES:
+        return None
+    configured = os.getenv("HARNESS_REASONING_EFFORT", DEFAULT_GLM_5_2_REASONING_EFFORT)
+    return configured if configured in REASONING_EFFORT_VALUES else DEFAULT_GLM_5_2_REASONING_EFFORT
 
 
 def _positive_int_env(name: str, default: int) -> int:
