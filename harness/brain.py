@@ -27,13 +27,32 @@ async def build_code_intelligence_hints(
     """Describe code search and validation affordances without running heavy checks."""
     command = r"""
 set +e
-cd /app 2>/dev/null || cd "$(pwd)"
+start_dir="$(pwd)"
+project_root="$start_dir"
+if command -v git >/dev/null 2>&1 && git rev-parse --show-toplevel >/tmp/harness_brain_git_root 2>/dev/null; then
+  project_root="$(cat /tmp/harness_brain_git_root)"
+elif [ -d /app ]; then
+  first_git="$(find /app -mindepth 2 -maxdepth 5 -type d -name .git 2>/dev/null | head -1)"
+  if [ -n "$first_git" ]; then
+    project_root="$(dirname "$first_git")"
+  else
+    first_marker="$(find /app -mindepth 1 -maxdepth 4 -type f \( \
+      -name 'package.json' -o -name 'pyproject.toml' -o -name 'requirements.txt' -o \
+      -name 'setup.py' -o -name 'go.mod' -o -name 'Cargo.toml' -o -name 'Makefile' -o \
+      -name 'CMakeLists.txt' -o -name 'Dockerfile' -o -name 'pom.xml' -o \
+      -name 'build.gradle' -o -name 'Gemfile' -o -name 'composer.json' \
+    \) 2>/dev/null | head -1)"
+    [ -n "$first_marker" ] && project_root="$(dirname "$first_marker")" || project_root="/app"
+  fi
+fi
+cd "$project_root" 2>/dev/null || cd /app 2>/dev/null || cd "$start_dir"
+printf '@@ROOT@@\n'; pwd 2>&1
 printf '@@MARKERS@@\n'
-for f in package.json pyproject.toml requirements.txt setup.py go.mod Cargo.toml Makefile CMakeLists.txt pytest.ini tox.ini tsconfig.json; do
+for f in package.json pyproject.toml requirements.txt setup.py go.mod Cargo.toml Makefile CMakeLists.txt pytest.ini tox.ini tsconfig.json Dockerfile docker-compose.yml pom.xml build.gradle Gemfile composer.json README.md; do
   [ -e "$f" ] && printf '%s\n' "$f"
 done
 printf '@@TOOLS@@\n'
-for tool in rg git make cmake pytest pyright tsc npx npm node python3 python go cargo rustc gcc g++ jq; do
+for tool in rg git make cmake pytest pyright tsc npx npm node python3 python go cargo rustc gcc g++ javac java mvn gradle ruby bundle php composer jq sqlite3 curl; do
   if command -v "$tool" >/dev/null 2>&1; then
     printf '%s=available:%s\n' "$tool" "$(command -v "$tool")"
   else
@@ -66,6 +85,7 @@ fi
         )
 
     sections = _parse_marker_sections((result.stdout or "") + "\n" + (result.stderr or ""))
+    root = sections.get("ROOT", "")
     markers = _lines(sections.get("MARKERS"))
     tools = _parse_tools(sections.get("TOOLS", ""))
     scripts = _lines(sections.get("SCRIPTS"))
@@ -77,6 +97,7 @@ fi
     lines = [
         "[Code Intelligence Hints]",
         f"Status: collected (return_code={result.return_code})",
+        "Project root: " + (root or "unknown"),
         "Detected stacks: " + (", ".join(stacks) if stacks else "unknown"),
         "Search workflow:",
         *[f"- {item}" for item in search],
@@ -104,6 +125,16 @@ def _detect_stacks(markers: list[str]) -> list[str]:
         stacks.append("rust")
     if {"Makefile", "CMakeLists.txt"} & marker_set:
         stacks.append("c/cpp or make-based")
+    if {"pom.xml", "build.gradle"} & marker_set:
+        stacks.append("java")
+    if {"Gemfile"} & marker_set:
+        stacks.append("ruby")
+    if {"composer.json"} & marker_set:
+        stacks.append("php")
+    if {"Dockerfile", "docker-compose.yml"} & marker_set:
+        stacks.append("container/service")
+    if {"README.md"} & marker_set:
+        stacks.append("documentation")
     return stacks
 
 
@@ -152,10 +183,22 @@ def _suggest_validation(
     if "Makefile" in marker_set:
         suggestions.append("Makefile present: inspect targets with `make -n` or `grep` before running broad builds.")
 
+    if {"pom.xml", "build.gradle"} & marker_set:
+        suggestions.append("Java project markers present: inspect configured test/build tasks before broad runs.")
+
+    if "Gemfile" in marker_set:
+        suggestions.append("Ruby project marker present: inspect declared dependencies and local scripts before broad runs.")
+
+    if "composer.json" in marker_set:
+        suggestions.append("PHP project marker present: inspect declared scripts before broad runs.")
+
+    if {"Dockerfile", "docker-compose.yml"} & marker_set:
+        suggestions.append("Container/service markers present: verify process, ports, logs, or local requests when relevant.")
+
     if not suggestions:
         suggestions.append("No standard project markers found; derive validation from task files and verifier clues.")
 
-    suggestions.append("Do not call task completion until a concrete validation command or file check supports it.")
+    suggestions.append("Before completion, gather artifact/state evidence plus the narrowest available validation evidence.")
     return suggestions
 
 

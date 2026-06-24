@@ -128,24 +128,51 @@ async def gather_project_snapshot(
     """Collect repository/project affordances visible in the sandbox."""
     command = r"""
 set +e
-cd /app 2>/dev/null || cd "$(pwd)"
+start_dir="$(pwd)"
+project_root="$start_dir"
+if command -v git >/dev/null 2>&1 && git rev-parse --show-toplevel >/tmp/harness_git_root 2>/dev/null; then
+  project_root="$(cat /tmp/harness_git_root)"
+elif [ -d /app ]; then
+  first_git="$(find /app -mindepth 2 -maxdepth 5 -type d -name .git 2>/dev/null | head -1)"
+  if [ -n "$first_git" ]; then
+    project_root="$(dirname "$first_git")"
+  else
+    first_marker="$(find /app -mindepth 1 -maxdepth 4 -type f \( \
+      -name 'package.json' -o -name 'pyproject.toml' -o -name 'requirements.txt' -o \
+      -name 'setup.py' -o -name 'go.mod' -o -name 'Cargo.toml' -o -name 'Makefile' -o \
+      -name 'CMakeLists.txt' -o -name 'Dockerfile' -o -name 'docker-compose.yml' -o \
+      -name 'pom.xml' -o -name 'build.gradle' -o -name 'Gemfile' -o -name 'composer.json' -o \
+      -name 'pytest.ini' -o -name 'tox.ini' -o -name 'tsconfig.json' -o -name 'README.md' \
+    \) 2>/dev/null | head -1)"
+    if [ -n "$first_marker" ]; then
+      project_root="$(dirname "$first_marker")"
+    else
+      project_root="/app"
+    fi
+  fi
+fi
+cd "$project_root" 2>/dev/null || cd /app 2>/dev/null || cd "$start_dir"
+printf '@@START_DIR@@\n'; printf '%s\n' "$start_dir"
 printf '@@ROOT@@\n'; pwd 2>&1
 printf '@@MARKERS@@\n'
 find . -maxdepth 4 -type f \( \
   -name 'package.json' -o -name 'pyproject.toml' -o -name 'requirements.txt' -o \
   -name 'setup.py' -o -name 'go.mod' -o -name 'Cargo.toml' -o -name 'Makefile' -o \
-  -name 'CMakeLists.txt' -o -name 'Dockerfile' -o -iname 'README*' -o \
-  -name 'pytest.ini' -o -name 'tox.ini' -o -name 'tsconfig.json' \
+  -name 'CMakeLists.txt' -o -name 'Dockerfile' -o -name 'docker-compose.yml' -o \
+  -name 'pom.xml' -o -name 'build.gradle' -o -name 'Gemfile' -o -name 'composer.json' -o \
+  -name 'pytest.ini' -o -name 'tox.ini' -o -name 'tsconfig.json' -o -name 'README.md' -o \
+  -name '*.tex' -o -name '*.sql' -o -name '*.csv' -o -name '*.json' \
 \) 2>/dev/null | sort | head -120
 printf '@@TREE@@\n'
 find . -maxdepth 2 -mindepth 1 \( -type f -o -type d \) 2>/dev/null | sort | head -160
 printf '@@HINTS@@\n'
-[ -f package.json ] && printf 'node: package.json present; inspect scripts before running npm commands.\n'
-[ -f pyproject.toml ] && printf 'python: pyproject.toml present; inspect build/test config.\n'
-[ -f requirements.txt ] && printf 'python: requirements.txt present; dependencies may be local or pinned.\n'
-[ -f go.mod ] && printf 'go: go.mod present; go test ./... may be useful after edits.\n'
-[ -f Cargo.toml ] && printf 'rust: Cargo.toml present; cargo test/check may be useful after edits.\n'
-[ -f Makefile ] && printf 'make: Makefile present; inspect targets before running broad builds.\n'
+[ -d .git ] && printf 'vcs: git repository root found; use status and diff as state evidence.\n'
+[ -f package.json ] && printf 'project: package manifest present; inspect declared scripts before broad commands.\n'
+[ -f pyproject.toml ] && printf 'project: python metadata present; inspect configured build/test entrypoints.\n'
+[ -f go.mod ] && printf 'project: go module present; prefer narrow package checks before broad test runs.\n'
+[ -f Cargo.toml ] && printf 'project: rust manifest present; prefer check before heavier tests.\n'
+[ -f Makefile ] && printf 'project: make targets present; inspect targets before running broad builds.\n'
+[ -f Dockerfile ] && printf 'project: container build marker present; inspect commands and exposed services.\n'
 """
     try:
         result = await _exec_environment(environment, command, timeout_sec=20)
@@ -161,6 +188,7 @@ printf '@@HINTS@@\n'
     lines = [
         "[Project Snapshot]",
         f"Status: collected (return_code={result.return_code})",
+        _format_section("Initial working directory", sections.get("START_DIR")),
         _format_section("Project root", sections.get("ROOT")),
         _format_section("Build/test marker files", sections.get("MARKERS")),
         _format_section("Top-level tree", sections.get("TREE")),

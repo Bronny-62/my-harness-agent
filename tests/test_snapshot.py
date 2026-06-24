@@ -36,9 +36,10 @@ async def test_environment_snapshot_parses_markers() -> None:
 @pytest.mark.asyncio
 async def test_project_snapshot_parses_markers() -> None:
     env = FakeEnvironment(
-        "@@ROOT@@\n/app\n@@MARKERS@@\npyproject.toml\nMakefile\n"
+        "@@START_DIR@@\n/app/repo\n@@ROOT@@\n/app/repo\n@@MARKERS@@\npyproject.toml\nMakefile\n"
         "@@TREE@@\n./src\n@@HINTS@@\npython: pyproject.toml present\n"
     )
     snapshot = await gather_project_snapshot(env, max_chars=2000)  # type: ignore[arg-type]
+    assert "Initial working directory" in snapshot.text
     assert "Build/test marker files" in snapshot.text
     assert "pyproject.toml" in snapshot.text
