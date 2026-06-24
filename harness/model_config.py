@@ -7,7 +7,7 @@ from copy import deepcopy
 from typing import Any
 
 GLM_5_2_MODEL_NAMES = {"zai/glm-5.2", "glm-5.2"}
-DEFAULT_GLM_5_2_CALL_MAX_TOKENS = 8192
+DEFAULT_GLM_5_2_CALL_MAX_TOKENS = 4096
 
 GLM_5_2_MODEL_INFO: dict[str, Any] = {
     "max_input_tokens": 1_000_000,
