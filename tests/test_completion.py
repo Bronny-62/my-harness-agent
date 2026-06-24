@@ -14,3 +14,9 @@ def test_completion_policy_requires_evidence_and_batched_diagnostics() -> None:
     assert "acceptance evidence before editing" in policy.text
     assert "artifact/state evidence" in policy.text
     assert "Combine quick diagnostic commands" in policy.text
+
+
+def test_completion_policy_discourages_interactive_pagers() -> None:
+    policy = build_completion_policy("Fix the repository state")
+    assert "git --no-pager" in policy.text
+    assert "exit it immediately" in policy.text

@@ -29,6 +29,8 @@ def build_completion_policy(instruction: str) -> CompletionPolicy:
         "- If a command fails, inspect stderr/logs and change strategy instead of repeating it.",
         "- If the same command or error appears twice, summarize the stuck state and try a narrower diagnostic.",
         "- Combine quick diagnostic commands with clear markers and enough wait time to avoid shell queueing ambiguity.",
+        "- Prefer non-interactive commands: disable pagers/editors with `PAGER=cat`, `GIT_PAGER=cat`, `git --no-pager`, `--no-color`, or bounded output.",
+        "- If a command opens a pager, prompt, or editor, exit it immediately and rerun a non-interactive equivalent.",
         "- If output is huge, switch to targeted `rg`, `head`, `tail`, `wc`, or log filtering.",
         "- If a service/background process is involved, verify process, port, and logs before completion.",
         "- If validation is impossible, state exactly what was checked and why no stronger check is available.",
