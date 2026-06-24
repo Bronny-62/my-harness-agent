@@ -64,5 +64,6 @@ class AgentHarness(Terminus2):
             error = repr(exc)
             raise
         finally:
+            await tracer.write_workspace_manifest(environment)
             tracer.write_trajectory(getattr(self, "_trajectory_steps", []))
             tracer.write_summary(status=status, context=context, error=error)

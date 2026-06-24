@@ -6,11 +6,13 @@ import hashlib
 import json
 import os
 import re
+from collections.abc import Awaitable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 
 from harness.text import truncate_text
@@ -28,6 +30,7 @@ class TracePaths:
     snapshot_md: Path
     summary_md: Path
     files_changed_txt: Path
+    workspace_manifest_md: Path
 
 
 class PersistentTracer:
@@ -45,6 +48,7 @@ class PersistentTracer:
             snapshot_md=root / "snapshot.md",
             summary_md=root / "summary.md",
             files_changed_txt=root / "files_changed.txt",
+            workspace_manifest_md=root / "workspace_manifest.md",
         )
         self.paths.raw.mkdir(parents=True, exist_ok=True)
 
@@ -70,12 +74,51 @@ class PersistentTracer:
                 for command_record in self._command_records(step, index):
                     commands_fh.write(json.dumps(command_record, ensure_ascii=False) + "\n")
 
-        if not self.paths.files_changed_txt.exists():
-            self.paths.files_changed_txt.write_text(
-                "File-level diff capture is not available in the lightweight tracer.\n"
-                "Inspect Harbor job artifacts and task workspace for exact modified files.\n",
-                encoding="utf-8",
-            )
+    async def write_workspace_manifest(self, environment: BaseEnvironment) -> None:
+        """Capture a best-effort final workspace state without reading secrets."""
+        self.paths.root.mkdir(parents=True, exist_ok=True)
+        command = r"""
+set +e
+start_dir="$(pwd)"
+project_root="$start_dir"
+if command -v git >/dev/null 2>&1 && git rev-parse --show-toplevel >/tmp/harness_manifest_git_root 2>/dev/null; then
+  project_root="$(cat /tmp/harness_manifest_git_root)"
+elif [ -d /app ]; then
+  first_git="$(find /app -mindepth 2 -maxdepth 5 -type d -name .git 2>/dev/null | head -1)"
+  [ -n "$first_git" ] && project_root="$(dirname "$first_git")" || project_root="/app"
+fi
+cd "$project_root" 2>/dev/null || cd "$start_dir"
+printf '@@CWD@@\n'; printf '%s\n' "$start_dir"
+printf '@@ROOT@@\n'; pwd 2>&1
+if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  printf '@@GIT_STATUS@@\n'; git status --short --branch 2>&1
+  printf '@@RECENT_COMMITS@@\n'; git log --oneline --decorate -n 5 2>&1
+  printf '@@CHANGED_FILES@@\n'
+  { git diff --name-only 2>/dev/null; git diff --cached --name-only 2>/dev/null; git show --name-only --format= --first-parent HEAD 2>/dev/null; } \
+    | grep -Ev '(^|/)(\.env|\.git|__pycache__|node_modules|\.venv|target|dist|build)(/|$)' \
+    | sort -u | head -200
+else
+  printf '@@GIT_STATUS@@\n(non-git workspace)\n'
+  printf '@@RECENT_COMMITS@@\n(not available)\n'
+  printf '@@CHANGED_FILES@@\n'
+  find . -type f 2>/dev/null \
+    | grep -Ev '(^|/)(\.env|\.git|__pycache__|node_modules|\.venv|target|dist|build)(/|$)' \
+    | head -200
+fi
+"""
+        try:
+            result = await _exec_environment(environment, command, timeout_sec=20)
+            combined = (result.stdout or "") + "\n" + (result.stderr or "")
+        except Exception as exc:  # noqa: BLE001 - manifest must never block grading.
+            combined = f"@@ERROR@@\n{exc}"
+
+        sections = _parse_marker_sections(combined)
+        manifest = _render_workspace_manifest(sections)
+        self.paths.workspace_manifest_md.write_text(manifest, encoding="utf-8")
+        self.paths.files_changed_txt.write_text(
+            (sections.get("CHANGED_FILES") or "(no changed files detected)").strip() + "\n",
+            encoding="utf-8",
+        )
 
     def write_summary(
         self,
@@ -167,3 +210,49 @@ def _infer_task_name(instruction: str) -> str:
     words = re.findall(r"[a-zA-Z0-9]+", instruction.lower())[:8]
     slug = "-".join(words)[:60].strip("-") or "task"
     return f"{slug}-{digest}"
+
+
+async def _exec_environment(environment: BaseEnvironment, command: str, *, timeout_sec: int):
+    result = environment.exec(command, timeout_sec=timeout_sec)
+    if isinstance(result, Awaitable):
+        return await result
+    return result
+
+
+def _parse_marker_sections(text: str) -> dict[str, str]:
+    sections: dict[str, list[str]] = {}
+    current: str | None = None
+    marker_re = re.compile(r"^@@([A-Z0-9_]+)@@$")
+    for line in text.splitlines():
+        marker = marker_re.match(line.strip())
+        if marker:
+            current = marker.group(1)
+            sections.setdefault(current, [])
+            continue
+        if current is not None:
+            sections.setdefault(current, []).append(line)
+    return {key: "\n".join(value).strip() for key, value in sections.items()}
+
+
+def _render_workspace_manifest(sections: dict[str, str]) -> str:
+    lines = [
+        "# Workspace Manifest",
+        "",
+        "## Current Directory",
+        sections.get("CWD", "(not available)"),
+        "",
+        "## Project Root",
+        sections.get("ROOT", "(not available)"),
+        "",
+        "## Git Status",
+        sections.get("GIT_STATUS", "(not available)"),
+        "",
+        "## Recent Commits",
+        sections.get("RECENT_COMMITS", "(not available)"),
+        "",
+        "## Changed or Relevant Files",
+        sections.get("CHANGED_FILES", "(not available)"),
+    ]
+    if "ERROR" in sections:
+        lines.extend(["", "## Capture Error", sections["ERROR"]])
+    return "\n".join(lines).rstrip() + "\n"
