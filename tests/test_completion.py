@@ -1,4 +1,4 @@
-from harness.completion import classify_task_type
+from harness.completion import build_completion_policy, classify_task_type
 
 
 def test_completion_classifies_service_before_data() -> None:
@@ -7,3 +7,10 @@ def test_completion_classifies_service_before_data() -> None:
 
 def test_completion_classifies_security() -> None:
     assert classify_task_type("Fix the code vulnerability and verify the exploit is blocked") == "security"
+
+
+def test_completion_policy_requires_evidence_and_batched_diagnostics() -> None:
+    policy = build_completion_policy("Fix the bug and run the smallest validation")
+    assert "acceptance evidence before editing" in policy.text
+    assert "artifact/state evidence" in policy.text
+    assert "Combine quick diagnostic commands" in policy.text
