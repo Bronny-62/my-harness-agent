@@ -7,7 +7,7 @@ from copy import deepcopy
 from typing import Any
 
 GLM_5_2_MODEL_NAMES = {"zai/glm-5.2", "glm-5.2"}
-DEFAULT_GLM_5_2_CALL_MAX_TOKENS = 4096
+DEFAULT_GLM_5_2_CALL_MAX_TOKENS = 65_536
 DEFAULT_GLM_5_2_REASONING_EFFORT = "none"
 REASONING_EFFORT_VALUES = {"max", "xhigh", "high", "medium", "low", "minimal", "none"}
 
