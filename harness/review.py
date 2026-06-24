@@ -1,22 +1,48 @@
-"""Offline review generation from persistent tracer logs."""
+"""Pre-verifier self-review from persistent tracer logs."""
 
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Literal
 
 from harness.report import collect_task_trace_dirs, read_jsonl, write_json, write_markdown
+
+DeliveryRisk = Literal["low", "medium", "high"]
+Decision = Literal["deliver", "run_fix_subagent", "human_review"]
+Severity = Literal["low", "medium", "high"]
+
+
+@dataclass(frozen=True)
+class ReviewIssue:
+    id: str
+    severity: Severity
+    evidence: str
+    why_it_matters: str
+    fixable: bool
+    required_fix: str
+    verification: str
+
+
+@dataclass(frozen=True)
+class ReviewDocument:
+    task_name: str
+    delivery_risk: DeliveryRisk
+    issues: list[ReviewIssue]
+    completion_evidence: list[str]
+    missing_evidence: list[str]
+    recommended_decision: Decision
+    generated_at: str
 
 
 @dataclass(frozen=True)
 class ReviewResult:
     task_name: str
     markdown_path: Path
-    categories: list[str]
-    recommendations: list[str]
+    json_path: Path
+    document: ReviewDocument
 
 
 def review_all_traces(
@@ -29,7 +55,7 @@ def review_all_traces(
     review_root = review_root or Path(os.getenv("HARNESS_REVIEW_DIR", "logs/review"))
 
     results: list[ReviewResult] = []
-    changes: list[dict[str, Any]] = []
+    changes: list[dict[str, object]] = []
     for task_dir in collect_task_trace_dirs(trace_root, run_id=run_id):
         result = review_task_trace(task_dir=task_dir, review_root=review_root)
         results.append(result)
@@ -39,7 +65,7 @@ def review_all_traces(
         manifest = {
             "manifest_version": "1.0",
             "generated_at": datetime.now(UTC).isoformat(),
-            "source": "deterministic-trace-review",
+            "source": "pre-verifier-self-review",
             "changes": changes,
         }
         write_json(review_root / (run_id or "latest") / "change_manifest.json", manifest)
@@ -50,120 +76,263 @@ def review_task_trace(*, task_dir: Path, review_root: Path) -> ReviewResult:
     task_name = task_dir.name
     trace_records = read_jsonl(task_dir / "trace.jsonl")
     command_records = read_jsonl(task_dir / "commands.jsonl")
-    categories = classify_failure_patterns(trace_records, command_records)
-    recommendations = recommendations_for(categories)
-    markdown = render_review_markdown(
+    snapshot = _read_text(task_dir / "snapshot.md")
+    workspace_manifest = _read_text(task_dir / "workspace_manifest.md")
+
+    document = build_review_document(
         task_name=task_name,
-        task_dir=task_dir,
         trace_records=trace_records,
         command_records=command_records,
-        categories=categories,
-        recommendations=recommendations,
+        snapshot=snapshot,
+        workspace_manifest=workspace_manifest,
     )
+
     run_id = task_dir.parent.name
-    path = write_markdown(review_root / run_id / f"{task_name}.md", markdown)
+    review_dir = review_root / run_id / task_name
+    markdown_path = write_markdown(review_dir / "review.md", render_review_markdown(document, task_dir))
+    json_path = write_json(review_dir / "review.json", _document_to_dict(document))
     return ReviewResult(
         task_name=task_name,
-        markdown_path=path,
-        categories=categories,
-        recommendations=recommendations,
+        markdown_path=markdown_path,
+        json_path=json_path,
+        document=document,
     )
 
 
-def classify_failure_patterns(
-    trace_records: list[dict[str, Any]],
-    command_records: list[dict[str, Any]],
-) -> list[str]:
-    text = "\n".join(
-        [
-            *(str(record.get("message_summary", "")) for record in trace_records),
-            *(str(record.get("observation_summary", "")) for record in trace_records),
-            *(str(record.get("arguments_summary", "")) for record in command_records),
-        ]
-    ).lower()
-
-    categories: list[str] = []
-    if any(token in text for token in ["traceback", "exception", "error:", "failed", "failure"]):
-        categories.append("command_or_test_failure")
-    if any(token in text for token in ["permission denied", "operation not permitted", "access denied"]):
-        categories.append("permission_or_user_issue")
-    if any(token in text for token in ["no such file", "not found", "cannot find"]):
-        categories.append("path_or_dependency_issue")
-    if any(token in text for token in ["timeout", "timed out", "killed"]):
-        categories.append("timeout_or_long_running_command")
-    if _has_repeated_commands(command_records):
-        categories.append("repeated_command_loop")
-    if any(len(str(record.get("observation_summary", ""))) > 3500 for record in trace_records):
-        categories.append("large_output_context_risk")
-    if not categories:
-        categories.append("needs_manual_review")
-    return categories
-
-
-def recommendations_for(categories: list[str]) -> list[str]:
-    mapping = {
-        "command_or_test_failure": "Add sharper recovery guidance around reading stderr and running targeted validation.",
-        "permission_or_user_issue": "Add a permission-aware fallback path before retrying privileged commands.",
-        "path_or_dependency_issue": "Strengthen environment/project snapshot and require path verification before edits.",
-        "timeout_or_long_running_command": "Prefer bounded commands, background log checks, and narrower tests.",
-        "repeated_command_loop": "Trigger a no-progress summary after repeated commands and force a changed strategy.",
-        "large_output_context_risk": "Use head/tail/rg filters and avoid injecting full logs into model context.",
-        "needs_manual_review": "Inspect raw trace and verifier output to identify a more specific failure class.",
-    }
-    return [mapping[category] for category in categories]
-
-
-def render_review_markdown(
+def build_review_document(
     *,
     task_name: str,
-    task_dir: Path,
-    trace_records: list[dict[str, Any]],
-    command_records: list[dict[str, Any]],
-    categories: list[str],
-    recommendations: list[str],
-) -> str:
+    trace_records: list[dict[str, object]],
+    command_records: list[dict[str, object]],
+    snapshot: str = "",
+    workspace_manifest: str = "",
+) -> ReviewDocument:
+    text = _combined_review_text(trace_records, command_records, snapshot, workspace_manifest)
+    issues: list[ReviewIssue] = []
+    completion_evidence = _completion_evidence(text, command_records, workspace_manifest)
+    missing_evidence = _missing_evidence(completion_evidence, command_records)
+
+    if _has_unresolved_error_signal(text):
+        issues.append(
+            ReviewIssue(
+                id="unresolved-error-signal",
+                severity="high",
+                evidence="Trace contains error/failure/conflict markers without later recovery evidence.",
+                why_it_matters="The delivered workspace may still contain an unhandled failure state.",
+                fixable=True,
+                required_fix="Inspect the failing state, resolve it minimally, and rerun the narrowest validation.",
+                verification="Show the error is gone and record a concrete validation command or state check.",
+            )
+        )
+
+    if _has_conflict_marker(text):
+        issues.append(
+            ReviewIssue(
+                id="conflict-marker-signal",
+                severity="high",
+                evidence="Trace or manifest contains unresolved conflict marker text.",
+                why_it_matters="Conflict markers are almost always invalid deliverables.",
+                fixable=True,
+                required_fix="Remove conflict markers by preserving the task-required content only.",
+                verification="Run a targeted search or file check proving conflict markers are absent.",
+            )
+        )
+
+    if "task completion was confirmed" not in completion_evidence:
+        issues.append(
+            ReviewIssue(
+                id="missing-completion-confirmation",
+                severity="high",
+                evidence="No confirmed task completion marker was found in the trajectory.",
+                why_it_matters="The agent may have stopped before explicitly accepting delivery responsibility.",
+                fixable=True,
+                required_fix="Re-read the task, inspect current state, and complete only if evidence supports it.",
+                verification="Record final task completion after concrete validation evidence is present.",
+            )
+        )
+
+    if "validation command or state check observed" not in completion_evidence:
+        issues.append(
+            ReviewIssue(
+                id="missing-validation-evidence",
+                severity="medium",
+                evidence="No narrow validation command or state check was detected.",
+                why_it_matters="The agent may be relying on its own belief rather than observable evidence.",
+                fixable=True,
+                required_fix="Run the smallest task-relevant validation or state check available.",
+                verification="Capture the validation output in the trace before delivery.",
+            )
+        )
+
+    if _has_repeated_commands(command_records):
+        issues.append(
+            ReviewIssue(
+                id="repeated-command-signal",
+                severity="low",
+                evidence="The same command pattern appears multiple times.",
+                why_it_matters="Repeated commands can indicate wasted turns or unclear state tracking.",
+                fixable=False,
+                required_fix="No workspace fix required; improve future prompt/recovery policy if this recurs.",
+                verification="Review command sequence for redundant retries during offline analysis.",
+            )
+        )
+
+    if _has_large_output_risk(trace_records):
+        issues.append(
+            ReviewIssue(
+                id="large-output-context-risk",
+                severity="low",
+                evidence="At least one observation summary reached the trace summary limit.",
+                why_it_matters="Important details may have been summarized; raw logs should remain inspectable.",
+                fixable=False,
+                required_fix="No workspace fix required; prefer targeted output filters in future turns.",
+                verification="Confirm raw trace files exist for oversized observations.",
+            )
+        )
+
+    decision = _recommended_decision(issues)
+    risk = _delivery_risk(issues, missing_evidence, decision)
+    return ReviewDocument(
+        task_name=task_name,
+        delivery_risk=risk,
+        issues=issues,
+        completion_evidence=completion_evidence,
+        missing_evidence=missing_evidence,
+        recommended_decision=decision,
+        generated_at=datetime.now(UTC).isoformat(),
+    )
+
+
+def render_review_markdown(document: ReviewDocument, task_dir: Path) -> str:
     lines = [
-        f"# Review: {task_name}",
+        f"# Pre-verifier Review: {document.task_name}",
         "",
         f"- trace_dir: `{task_dir}`",
-        f"- steps: `{len(trace_records)}`",
-        f"- tool_calls: `{len(command_records)}`",
+        f"- delivery_risk: `{document.delivery_risk}`",
+        f"- recommended_decision: `{document.recommended_decision}`",
         "",
-        "## Failure Pattern Candidates",
-        *[f"- {category}" for category in categories],
+        "## Completion Evidence",
+        *[f"- {item}" for item in document.completion_evidence or ["(none detected)"]],
         "",
-        "## Recommendations",
-        *[f"- {item}" for item in recommendations],
+        "## Missing Evidence",
+        *[f"- {item}" for item in document.missing_evidence or ["(none)"]],
         "",
-        "## Last Observations",
+        "## Issues",
     ]
-    for record in trace_records[-3:]:
-        source = record.get("source", "unknown")
-        summary = str(record.get("observation_summary") or record.get("message_summary") or "")
-        if summary:
-            lines.append(f"- **{source}**: {summary[:500]}")
+    if not document.issues:
+        lines.append("- (none)")
+    for issue in document.issues:
+        lines.extend(
+            [
+                f"- `{issue.id}` ({issue.severity}, fixable={issue.fixable})",
+                f"  Evidence: {issue.evidence}",
+                f"  Required fix: {issue.required_fix}",
+                f"  Verification: {issue.verification}",
+            ]
+        )
     return "\n".join(lines)
 
 
-def _manifest_change(result: ReviewResult) -> dict[str, Any]:
-    return {
-        "change_id": f"review-{result.task_name}",
-        "component": "harness-policy",
-        "subtype": "proposal",
-        "file_path": str(result.markdown_path),
-        "summary": f"Review-derived proposal for {result.task_name}",
-        "failure_evidence": ", ".join(result.categories),
-        "root_cause": "Requires human confirmation from trace and verifier logs.",
-        "targeted_fix": "See review recommendations.",
-        "predicted_impact": {
-            "expected_fixes": [result.task_name],
-            "at_risk_regressions": [],
-            "rationale": "Generated from deterministic trace review.",
-        },
-    }
+def _combined_review_text(
+    trace_records: list[dict[str, object]],
+    command_records: list[dict[str, object]],
+    snapshot: str,
+    workspace_manifest: str,
+) -> str:
+    parts = [snapshot, workspace_manifest]
+    parts.extend(str(record.get("message_summary", "")) for record in trace_records)
+    parts.extend(str(record.get("observation_summary", "")) for record in trace_records)
+    parts.extend(str(record.get("arguments_summary", "")) for record in command_records)
+    return "\n".join(parts).lower()
 
 
-def _has_repeated_commands(command_records: list[dict[str, Any]]) -> bool:
+def _completion_evidence(
+    text: str,
+    command_records: list[dict[str, object]],
+    workspace_manifest: str,
+) -> list[str]:
+    evidence: list[str] = []
+    if any(str(record.get("function_name")) == "mark_task_complete" for record in command_records):
+        evidence.append("task completion was confirmed")
+    if _has_validation_signal(command_records, text):
+        evidence.append("validation command or state check observed")
+    if _has_workspace_state_signal(workspace_manifest, text):
+        evidence.append("workspace artifact/state evidence observed")
+    return evidence
+
+
+def _missing_evidence(
+    completion_evidence: list[str],
+    command_records: list[dict[str, object]],
+) -> list[str]:
+    missing: list[str] = []
+    if "task completion was confirmed" not in completion_evidence:
+        missing.append("confirmed task completion")
+    if "validation command or state check observed" not in completion_evidence:
+        missing.append("narrow validation or state check")
+    if not command_records:
+        missing.append("recorded command trajectory")
+    return missing
+
+
+def _has_validation_signal(command_records: list[dict[str, object]], text: str) -> bool:
+    validation_terms = [
+        "pytest",
+        "test",
+        "check",
+        "status",
+        "diff",
+        "log",
+        "grep",
+        "curl",
+        "health",
+        "compile",
+        "build",
+        "lint",
+        "sed -n",
+        "cat ",
+    ]
+    command_text = "\n".join(str(record.get("arguments_summary", "")) for record in command_records).lower()
+    return any(term in command_text for term in validation_terms) or any(
+        term in text for term in ["passed", "success", "working tree clean", "## master"]
+    )
+
+
+def _has_workspace_state_signal(workspace_manifest: str, text: str) -> bool:
+    manifest = workspace_manifest.lower()
+    return any(
+        signal in (manifest + "\n" + text)
+        for signal in ["git status", "changed or relevant files", "recent commits", "modified", " m "]
+    )
+
+
+def _has_unresolved_error_signal(text: str) -> bool:
+    error_terms = ["traceback", "exception", "error:", "failed", "failure", "automatic merge failed"]
+    if not any(term in text for term in error_terms):
+        return False
+    return not _has_recovery_evidence(text)
+
+
+def _has_recovery_evidence(text: str) -> bool:
+    return any(
+        term in text
+        for term in [
+            "task is complete",
+            "task completion was confirmed",
+            "working tree is clean",
+            "## master",
+            "passed",
+            "success",
+            "no further commands are needed",
+        ]
+    )
+
+
+def _has_conflict_marker(text: str) -> bool:
+    return any(marker in text for marker in ["<<<<<<<", "=======", ">>>>>>>"]) and not _has_recovery_evidence(text)
+
+
+def _has_repeated_commands(command_records: list[dict[str, object]]) -> bool:
     seen: dict[str, int] = {}
     for record in command_records:
         key = str(record.get("arguments_summary", ""))[:300]
@@ -173,3 +342,55 @@ def _has_repeated_commands(command_records: list[dict[str, Any]]) -> bool:
         if seen[key] >= 2:
             return True
     return False
+
+
+def _has_large_output_risk(trace_records: list[dict[str, object]]) -> bool:
+    return any("truncated" in str(record.get("observation_summary", "")).lower() for record in trace_records)
+
+
+def _recommended_decision(issues: list[ReviewIssue]) -> Decision:
+    actionable = [issue for issue in issues if issue.fixable and issue.severity in {"high", "medium"}]
+    if actionable:
+        return "run_fix_subagent"
+    if any(issue.severity == "high" for issue in issues):
+        return "human_review"
+    return "deliver"
+
+
+def _delivery_risk(
+    issues: list[ReviewIssue],
+    missing_evidence: list[str],
+    decision: Decision,
+) -> DeliveryRisk:
+    if decision == "human_review" or any(issue.severity == "high" for issue in issues):
+        return "high"
+    if missing_evidence or any(issue.severity == "medium" for issue in issues):
+        return "medium"
+    return "low"
+
+
+def _document_to_dict(document: ReviewDocument) -> dict[str, object]:
+    data = asdict(document)
+    data["issues"] = [asdict(issue) for issue in document.issues]
+    return data
+
+
+def _manifest_change(result: ReviewResult) -> dict[str, object]:
+    issue_ids = [issue.id for issue in result.document.issues]
+    return {
+        "change_id": f"review-{result.task_name}",
+        "component": "harness-policy",
+        "subtype": "pre-verifier-review",
+        "file_path": str(result.markdown_path),
+        "risk_signal": ", ".join(issue_ids) if issue_ids else "none",
+        "evidence": ", ".join(result.document.completion_evidence),
+        "candidate_harness_improvement": "Inspect review issues and improve general prompts, tracing, or validation policy.",
+        "expected_benefit": "Reduce premature or weakly verified task delivery before Harbor verifier runs.",
+        "regression_risk": "Keep changes generic; do not add task-specific rules.",
+    }
+
+
+def _read_text(path: Path) -> str:
+    if not path.exists():
+        return ""
+    return path.read_text(encoding="utf-8")
