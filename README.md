@@ -8,7 +8,7 @@ harness policy layer:
 - Environment Snapshot and Project Snapshot context orchestration.
 - CodeBrain-lite diagnostics for stack detection and validation hints.
 - Persistent tracer logs under `logs/tracer/`.
-- Offline review reports and change-manifest proposals.
+- Pre-verifier review reports and bounded fix-subagent repair.
 - Completion and recovery policy injected into the task prompt.
 
 ## Quickstart
@@ -38,6 +38,11 @@ Edit `.env` and fill:
 ZAI_API_KEY=your_key_here
 HARBOR_MODEL=zai/glm-5.2
 ```
+
+`AgentHarness` automatically supplies LiteLLM metadata for `zai/glm-5.2`
+when the caller has not provided `model_info`: 1M input context, 128K maximum
+output, and Z.AI's published input/cache-read/output token costs. The runtime
+still uses the Terminus-2 + LiteLLM call chain.
 
 Smoke test the Harbor import path:
 
@@ -102,7 +107,23 @@ Tracer files include:
 - `commands.jsonl`
 - `summary.md`
 - `files_changed.txt`
+- `workspace_manifest.md`
 - `raw/` for large raw trajectory fields
+
+Review files include:
+
+- `review.md`
+- `review.json`
+- `fix_plan.md` when a bounded fix pass is triggered
+- `change_manifest.json`
+
+The review stage runs before Harbor verifier output exists. It only uses the
+enhanced instruction, trace summaries, commands, terminal observations,
+workspace manifest, and the agent's own validation evidence. When review finds
+specific high/medium fixable delivery risks, one fix subagent pass is allowed.
+The fix subagent receives the original task, the review issue ids, a precise
+fix plan, recent evidence, and a hard instruction to make only the smallest
+targeted repair before rerunning narrow validation.
 
 ## Development
 
