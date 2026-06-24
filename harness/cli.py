@@ -1,0 +1,133 @@
+"""Command-line evaluation helpers for the harness project."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import typer
+from dotenv import load_dotenv
+from rich.console import Console
+
+console = Console()
+app = typer.Typer(
+    add_completion=False,
+    invoke_without_command=True,
+    help="Run Harbor evaluations with the enhanced Meta-Harness agent.",
+)
+
+MIXED10_TASKS = [
+    "fix-git",
+    "overfull-hbox",
+    "build-cython-ext",
+    "nginx-request-logging",
+    "sqlite-db-truncate",
+    "pypi-server",
+    "break-filter-js-from-html",
+    "configure-git-webserver",
+    "fix-code-vulnerability",
+    "cancel-async-tasks",
+]
+
+
+@app.callback()
+def run(
+    preset: str = typer.Option("mixed10", help="Task preset to run."),
+    task_name: str | None = typer.Option(None, help="Run one specific task name."),
+    all_tasks: bool = typer.Option(False, "--all", help="Run the full dataset."),
+    dry_run: bool = typer.Option(False, help="Print Harbor command(s) without running."),
+    env_file: Path = typer.Option(Path(".env"), help="Path to the environment file."),
+) -> None:
+    """Run a Terminal-Bench evaluation through Harbor."""
+    load_dotenv(env_file if env_file.exists() else None)
+
+    if not dry_run:
+        _require_key()
+
+    tasks = _select_tasks(preset=preset, task_name=task_name, all_tasks=all_tasks)
+    if all_tasks:
+        commands = [_build_command(task=None, env_file=env_file)]
+    else:
+        commands = [_build_command(task=task, env_file=env_file) for task in tasks]
+
+    for command in commands:
+        console.print("[bold cyan]$[/bold cyan] " + " ".join(command))
+
+    if dry_run:
+        return
+
+    for task, command in zip(tasks or ["all"], commands, strict=False):
+        env = os.environ.copy()
+        env["HARNESS_TASK_NAME"] = task
+        console.rule(f"Running {task}")
+        completed = subprocess.run(command, env=env, check=False)
+        if completed.returncode != 0:
+            raise typer.Exit(completed.returncode)
+
+
+def main() -> None:
+    app()
+
+
+def _select_tasks(*, preset: str, task_name: str | None, all_tasks: bool) -> list[str]:
+    if all_tasks:
+        return []
+    if task_name:
+        return [task_name]
+    if preset != "mixed10":
+        raise typer.BadParameter("Only the mixed10 preset is defined in the first release.")
+    return list(MIXED10_TASKS)
+
+
+def _build_command(*, task: str | None, env_file: Path) -> list[str]:
+    dataset = os.getenv("HARBOR_DATASET", "terminal-bench@2.0")
+    model = os.getenv("HARBOR_MODEL", "zai/glm-5.2")
+    harbor_env = os.getenv("HARBOR_ENV", "docker")
+    jobs_dir = os.getenv("HARBOR_JOBS_DIR", "jobs/terminal-bench")
+    n_concurrent = os.getenv("HARBOR_N_CONCURRENT", "1")
+
+    command = [
+        "uv",
+        "run",
+        "harbor",
+        "run",
+        "--dataset",
+        dataset,
+        "--agent-import-path",
+        "agent:AgentHarness",
+        "--model",
+        model,
+        "--env",
+        harbor_env,
+        "--jobs-dir",
+        jobs_dir,
+        "--n-concurrent",
+        n_concurrent,
+        "--yes",
+    ]
+    if env_file.exists():
+        command.extend(["--env-file", str(env_file)])
+    if task:
+        command.extend(["--include-task-name", task])
+    return command
+
+
+def _require_key() -> None:
+    model = os.getenv("HARBOR_MODEL", "zai/glm-5.2")
+    if model.startswith("zai/") and not os.getenv("ZAI_API_KEY"):
+        console.print(
+            "[red]Missing ZAI_API_KEY.[/red] Copy .env.example to .env and fill in your key."
+        )
+        raise typer.Exit(2)
+    if model.startswith("openai/") and not os.getenv("OPENAI_API_KEY"):
+        console.print("[red]Missing OPENAI_API_KEY for OpenAI model.[/red]")
+        raise typer.Exit(2)
+    if "claude" in model.lower() and not os.getenv("ANTHROPIC_API_KEY"):
+        console.print("[red]Missing ANTHROPIC_API_KEY for Anthropic model.[/red]")
+        raise typer.Exit(2)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
