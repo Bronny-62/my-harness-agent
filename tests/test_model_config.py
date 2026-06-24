@@ -2,14 +2,20 @@ from agent import AgentHarness
 from harness.model_config import (
     DEFAULT_GLM_5_2_CALL_MAX_TOKENS,
     DEFAULT_GLM_5_2_REASONING_EFFORT,
+    DEFAULT_MAIN_LLM_TIMEOUT_SEC,
     DEFAULT_ZAI_API_BASE,
     GLM_5_2_MODEL_INFO,
+    agent_budget_sec,
+    agent_deadline_reserve_sec,
     default_llm_call_kwargs,
     default_model_info,
     default_reasoning_effort,
+    fix_llm_call_kwargs,
+    remaining_call_timeout,
     resolved_zai_api_base,
     review_llm_call_kwargs,
     safe_model_config_summary,
+    timeout_fallback_llm_call_kwargs,
 )
 
 
@@ -27,7 +33,9 @@ def test_agent_injects_glm_model_info(tmp_path, monkeypatch) -> None:
     assert agent._llm.get_model_output_limit() == 131_072  # noqa: SLF001
     assert agent._llm_call_kwargs["max_tokens"] == DEFAULT_GLM_5_2_CALL_MAX_TOKENS  # noqa: SLF001
     assert agent._llm_call_kwargs["reasoning_effort"] == DEFAULT_GLM_5_2_REASONING_EFFORT  # noqa: SLF001
+    assert agent._llm_call_kwargs["timeout"] == DEFAULT_MAIN_LLM_TIMEOUT_SEC  # noqa: SLF001
     assert agent._llm_call_kwargs["allowed_openai_params"] == ["reasoning_effort"]  # noqa: SLF001
+    assert DEFAULT_GLM_5_2_REASONING_EFFORT == "none"
 
 
 def test_agent_preserves_explicit_model_info(tmp_path) -> None:
@@ -52,6 +60,36 @@ def test_glm_call_limit_is_available_and_configurable(monkeypatch) -> None:
     monkeypatch.setenv("HARNESS_LLM_MAX_TOKENS", "8192")
     assert default_llm_call_kwargs("zai/glm-5.2")["max_tokens"] == 8192
     assert default_llm_call_kwargs("openai/gpt-5") == {}
+
+
+def test_glm_long_horizon_does_not_escalate_main_reasoning(monkeypatch) -> None:
+    monkeypatch.delenv("HARNESS_REASONING_EFFORT", raising=False)
+    kwargs = default_llm_call_kwargs(
+        "zai/glm-5.2",
+        instruction="Implement a complete end-to-end fix across multiple files and integration tests.",
+    )
+    assert kwargs["max_tokens"] == DEFAULT_GLM_5_2_CALL_MAX_TOKENS
+    assert kwargs["reasoning_effort"] == "none"
+
+
+def test_glm_main_timeout_is_configurable(monkeypatch) -> None:
+    monkeypatch.setenv("HARNESS_MAIN_LLM_TIMEOUT_SEC", "12.5")
+    assert default_llm_call_kwargs("zai/glm-5.2")["timeout"] == 12.5
+
+
+def test_timeout_fallback_lowers_reasoning(monkeypatch) -> None:
+    monkeypatch.delenv("HARNESS_TIMEOUT_FALLBACK_REASONING_EFFORT", raising=False)
+    high_fallback = timeout_fallback_llm_call_kwargs(
+        "zai/glm-5.2",
+        {"max_tokens": 65536, "reasoning_effort": "high", "timeout": 180.0},
+    )
+    none_fallback = timeout_fallback_llm_call_kwargs(
+        "zai/glm-5.2",
+        {"max_tokens": 65536, "reasoning_effort": "none", "timeout": 180.0},
+    )
+    assert high_fallback["reasoning_effort"] == "medium"
+    assert high_fallback["max_tokens"] == 65536
+    assert none_fallback["reasoning_effort"] == "none"
 
 
 def test_agent_preserves_explicit_llm_call_kwargs(tmp_path) -> None:
@@ -93,3 +131,22 @@ def test_safe_model_config_summary_is_non_secret(monkeypatch) -> None:
 
 def test_review_reasoning_uses_deeper_default() -> None:
     assert review_llm_call_kwargs("zai/glm-5.2")["reasoning_effort"] == "high"
+
+
+def test_review_and_fix_reasoning_are_separate_from_main(monkeypatch) -> None:
+    monkeypatch.delenv("HARNESS_REASONING_EFFORT", raising=False)
+    monkeypatch.delenv("HARNESS_REVIEW_REASONING_EFFORT", raising=False)
+    monkeypatch.delenv("HARNESS_FIX_REASONING_EFFORT", raising=False)
+    assert default_llm_call_kwargs("zai/glm-5.2")["reasoning_effort"] == "none"
+    assert review_llm_call_kwargs("zai/glm-5.2")["reasoning_effort"] == "high"
+    assert fix_llm_call_kwargs("zai/glm-5.2", severity="medium")["reasoning_effort"] == "medium"
+    assert fix_llm_call_kwargs("zai/glm-5.2", severity="high")["reasoning_effort"] == "high"
+
+
+def test_agent_budget_helpers_are_configurable(monkeypatch) -> None:
+    monkeypatch.setenv("HARNESS_AGENT_BUDGET_SEC", "30")
+    monkeypatch.setenv("HARNESS_AGENT_DEADLINE_RESERVE_SEC", "10")
+    monkeypatch.setenv("HARNESS_MAIN_LLM_TIMEOUT_SEC", "25")
+    assert agent_budget_sec() == 30
+    assert agent_deadline_reserve_sec() == 10
+    assert remaining_call_timeout(None) == 25

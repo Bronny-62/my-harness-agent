@@ -28,6 +28,8 @@ class TracePaths:
     raw: Path
     turns_jsonl: Path
     runtime_events_jsonl: Path
+    evidence_packet_json: Path
+    evidence_packet_md: Path
     summary_md: Path
     workspace_manifest_json: Path
 
@@ -45,6 +47,8 @@ class PersistentTracer:
             raw=root / "raw",
             turns_jsonl=root / "turns.jsonl",
             runtime_events_jsonl=root / "runtime_events.jsonl",
+            evidence_packet_json=root / "evidence_packet.json",
+            evidence_packet_md=root / "evidence_packet.md",
             summary_md=root / "summary.md",
             workspace_manifest_json=root / "workspace_manifest.json",
         )
@@ -144,6 +148,7 @@ fi
             f"- status: `{status}`",
             f"- turns: `{self.paths.turns_jsonl}`",
             f"- workspace_manifest: `{self.paths.workspace_manifest_json}`",
+            f"- evidence_packet: `{self.paths.evidence_packet_json}`",
             f"- runtime_events: `{self.paths.runtime_events_jsonl}`",
             f"- input_tokens: `{context.n_input_tokens}`",
             f"- output_tokens: `{context.n_output_tokens}`",

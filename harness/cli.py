@@ -151,7 +151,7 @@ def _print_model_summary() -> None:
     summary = safe_model_config_summary(model, api_base=os.getenv("ZAI_API_BASE"))
     console.print(
         "[dim]model={model} endpoint_type={endpoint_type} max_tokens={max_tokens} "
-        "reasoning={reasoning_effort}[/dim]".format(**summary)
+        "reasoning={reasoning_effort} timeout={timeout}s[/dim]".format(**summary)
     )
 
 

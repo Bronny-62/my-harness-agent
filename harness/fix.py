@@ -12,6 +12,7 @@ from harbor.agents.terminus_2 import Terminus2
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 
+from harness.evidence import write_evidence_packet
 from harness.model_config import (
     default_model_info,
     fix_llm_call_kwargs,
@@ -24,6 +25,7 @@ from harness.review import (
     is_delivery_hygiene_issue,
     review_task_trace_with_agent,
 )
+from harness.session import harness_session_id
 from harness.tracer import PersistentTracer
 
 FIX_MAX_TURNS = 4
@@ -62,6 +64,7 @@ class FixSubagentRunner:
         trace_root: Path,
         review_root: Path,
         review_messages: list[dict[str, str]] | None = None,
+        max_passes: int = FIX_MAX_PASSES,
     ) -> None:
         self.run_id = run_id
         self.task_name = task_name
@@ -69,6 +72,7 @@ class FixSubagentRunner:
         self.trace_root = trace_root
         self.review_root = review_root
         self.review_messages = review_messages if review_messages is not None else []
+        self.max_passes = max(max_passes, 0)
 
     async def run_if_needed(
         self,
@@ -81,7 +85,7 @@ class FixSubagentRunner:
         aggregate_context = AgentContext()
         ran = False
 
-        for pass_index in range(1, FIX_MAX_PASSES + 1):
+        for pass_index in range(1, self.max_passes + 1):
             document = current_review.document
             self._record_loop_event(
                 "review",
@@ -117,6 +121,7 @@ class FixSubagentRunner:
             fix_context, fix_tracer = await self._run_fix_pass(
                 pass_index=pass_index,
                 document=document,
+                instruction=instruction,
                 environment=environment,
             )
             _merge_context_usage(aggregate_context, fix_context)
@@ -135,6 +140,11 @@ class FixSubagentRunner:
                 review_root=self.review_root,
                 model_name=self.model_name,
                 message_history=self.review_messages,
+                session_id=harness_session_id(
+                    run_id=self.run_id,
+                    task_name=self.task_name,
+                    role="review",
+                ),
             )
 
         final_status = current_review.document.review_status
@@ -142,13 +152,13 @@ class FixSubagentRunner:
             final_status = "deliver_with_risk"
             self._record_loop_event(
                 "max_fix_passes_reached",
-                {"max_passes": FIX_MAX_PASSES, "decision": final_status},
+                {"max_passes": self.max_passes, "decision": final_status},
             )
 
-        aggregate_context.metadata = {"fix_subagent_passes": FIX_MAX_PASSES if ran else 0}
+        aggregate_context.metadata = {"fix_subagent_passes": self.max_passes if ran else 0}
         return FixRunResult(
             ran=ran,
-            passes=FIX_MAX_PASSES if ran else 0,
+            passes=self.max_passes if ran else 0,
             final_status=final_status,
             review_result=current_review,
             context=aggregate_context if ran else None,
@@ -159,6 +169,7 @@ class FixSubagentRunner:
         *,
         pass_index: int,
         document: ReviewDocument,
+        instruction: str,
         environment: BaseEnvironment,
     ) -> tuple[AgentContext, PersistentTracer]:
         fix_tracer = PersistentTracer(
@@ -177,9 +188,19 @@ class FixSubagentRunner:
             model_name=self.model_name,
             model_info=default_model_info(self.model_name),
             api_base=resolved_zai_api_base(),
-            llm_call_kwargs=fix_llm_call_kwargs(self.model_name, severity=severity),
+            llm_call_kwargs=fix_llm_call_kwargs(
+                self.model_name,
+                severity=severity,
+                instruction=instruction,
+            ),
             max_turns=FIX_MAX_TURNS,
             suppress_max_turns_warning=True,
+            session_id=harness_session_id(
+                run_id=self.run_id,
+                task_name=self.task_name,
+                role="fix",
+                pass_index=pass_index,
+            ),
             session_name=_fix_session_name(self.run_id, self.task_name, pass_index),
         )
 
@@ -195,6 +216,7 @@ class FixSubagentRunner:
         finally:
             await fix_tracer.write_workspace_manifest(environment)
             fix_tracer.write_trajectory(getattr(fix_agent, "_trajectory_steps", []))
+            write_evidence_packet(fix_tracer.paths.root)
             fix_tracer.write_summary(status=status, context=fix_context, error=error)
         return fix_context, fix_tracer
 

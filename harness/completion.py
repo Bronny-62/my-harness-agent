@@ -24,7 +24,7 @@ def build_completion_policy(instruction: str) -> CompletionPolicy:
         "Before declaring the task complete:",
         "- Decide the acceptance evidence before editing: required artifact, state, service behavior, or repository change.",
         *[f"- {item}" for item in checklist],
-        "- Confirm both artifact/state evidence and the narrowest available validation evidence.",
+        "- Confirm both artifact/state evidence and task-matched validation evidence.",
         "Recovery policy:",
         "- If a command fails, inspect stderr/logs and change strategy instead of repeating it.",
         "- If the same command or error appears twice, summarize the stuck state and try a narrower diagnostic.",
@@ -96,7 +96,7 @@ CHECKLISTS: dict[str, list[str]] = {
     ],
     "unknown": [
         "Re-read the original instruction and identify concrete acceptance evidence.",
-        "Run the smallest command that proves the requested artifact or state exists.",
+        "Run the most direct bounded command that proves the requested artifact or state exists.",
         "Leave a clear trail of what was changed and what was verified.",
     ],
 }

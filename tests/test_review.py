@@ -4,10 +4,15 @@ from pathlib import Path
 import pytest
 
 from harness.report import write_json
-from harness.review import build_review_document, review_task_trace, review_task_trace_with_agent
+from harness.review import (
+    _build_llm_review_prompt,
+    build_review_document,
+    review_task_trace,
+    review_task_trace_with_agent,
+)
 
 
-def test_review_document_recommends_fix_for_missing_validation() -> None:
+def test_review_document_records_risk_for_missing_validation_without_auto_fix() -> None:
     document = build_review_document(
         task_name="task",
         trace_records=[
@@ -19,7 +24,7 @@ def test_review_document_recommends_fix_for_missing_validation() -> None:
         workspace_manifest="## Changed or Relevant Files\napp.py\n",
     )
     assert document.delivery_risk == "medium"
-    assert document.review_status == "fix_required"
+    assert document.review_status == "deliver_with_risk"
     assert document.issues[0].id == "missing-validation-evidence"
 
 
@@ -60,6 +65,32 @@ def test_review_task_trace_writes_structured_outputs(tmp_path: Path) -> None:
     assert result.markdown_path.name == "review.md"
     assert result.json_path.name == "review.json"
     assert result.document.review_status == "passed"
+    assert (task_dir / "evidence_packet.json").exists()
+
+
+def test_llm_review_prompt_uses_compact_evidence_packet(tmp_path: Path) -> None:
+    task_dir = tmp_path / "tracer" / "run" / "task"
+    task_dir.mkdir(parents=True)
+    (task_dir / "prompts").mkdir()
+    (task_dir / "prompts" / "user.md").write_text("Fix Python bug\n\n[Task Contract]\n", encoding="utf-8")
+    (task_dir / "turns.jsonl").write_text(
+        '{"message_summary":"done","observation_summary":"pytest passed",'
+        '"commands":[{"function_name":"bash_command","arguments_summary":"pytest tests"},'
+        '{"function_name":"mark_task_complete","arguments_summary":"{}"}]}\n',
+        encoding="utf-8",
+    )
+    (task_dir / "workspace_manifest.json").write_text(
+        '{"git_status":"## master","changed_files":["app.py"]}\n',
+        encoding="utf-8",
+    )
+    document = build_review_document(
+        task_name="task",
+        trace_records=[],
+        command_records=[],
+    )
+    prompt = _build_llm_review_prompt(document, task_dir)
+    assert "evidence_packet" in prompt
+    assert "recent_turns" not in prompt
 
 
 def test_review_task_trace_keeps_fix_pass_under_same_run_and_task(tmp_path: Path) -> None:
@@ -101,9 +132,12 @@ async def test_review_agent_can_refine_review_json(tmp_path: Path, monkeypatch) 
     class FakeResponse:
         content = '{"review_status":"passed","delivery_risk":"low","issues":[]}'
 
+    captured = {}
+
     class FakeLiteLLM:
         def __init__(self, **kwargs):
             self.kwargs = kwargs
+            captured.update(kwargs)
 
         async def call(self, **kwargs):
             return FakeResponse()
@@ -114,14 +148,16 @@ async def test_review_agent_can_refine_review_json(tmp_path: Path, monkeypatch) 
         review_root=tmp_path / "review",
         model_name="zai/glm-5.2",
         message_history=[],
+        session_id="harness:run:task:review",
     )
 
     assert result.document.review_status == "passed"
+    assert captured["session_id"] == "harness:run:task:review"
     assert (tmp_path / "review" / "run" / "task" / "review_agent.json").exists()
 
 
 @pytest.mark.asyncio
-async def test_review_agent_passed_cleanup_issue_is_gated_to_fix_required(
+async def test_review_agent_is_final_gate_for_cleanup_issue(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
@@ -175,10 +211,10 @@ async def test_review_agent_passed_cleanup_issue_is_gated_to_fix_required(
         message_history=[],
     )
 
-    assert result.document.review_status == "fix_required"
-    assert result.document.delivery_risk == "medium"
-    assert result.document.issues[0].severity == "medium"
-    assert "Remove the generated" in result.document.issues[0].required_fix
+    assert result.document.review_status == "passed"
+    assert result.document.delivery_risk == "low"
+    assert result.document.issues[0].severity == "low"
+    assert "Optionally remove" in result.document.issues[0].required_fix
 
 
 @pytest.mark.asyncio
