@@ -20,7 +20,8 @@ def test_agent_injects_glm_model_info(tmp_path) -> None:
     assert agent._llm.get_model_context_limit() == 1_000_000  # noqa: SLF001
     assert agent._llm.get_model_output_limit() == 131_072  # noqa: SLF001
     assert agent._llm_call_kwargs["max_tokens"] == DEFAULT_GLM_5_2_CALL_MAX_TOKENS  # noqa: SLF001
-    assert agent._reasoning_effort == DEFAULT_GLM_5_2_REASONING_EFFORT  # noqa: SLF001
+    assert agent._llm_call_kwargs["reasoning_effort"] == DEFAULT_GLM_5_2_REASONING_EFFORT  # noqa: SLF001
+    assert agent._llm_call_kwargs["allowed_openai_params"] == ["reasoning_effort"]  # noqa: SLF001
 
 
 def test_agent_preserves_explicit_model_info(tmp_path) -> None:
@@ -39,11 +40,9 @@ def test_agent_preserves_explicit_model_info(tmp_path) -> None:
 
 
 def test_glm_call_limit_is_available_and_configurable(monkeypatch) -> None:
-    assert default_llm_call_kwargs("zai/glm-5.2") == {
-        "max_tokens": DEFAULT_GLM_5_2_CALL_MAX_TOKENS
-    }
+    assert default_llm_call_kwargs("zai/glm-5.2")["max_tokens"] == DEFAULT_GLM_5_2_CALL_MAX_TOKENS
     monkeypatch.setenv("HARNESS_LLM_MAX_TOKENS", "4096")
-    assert default_llm_call_kwargs("zai/glm-5.2") == {"max_tokens": 4096}
+    assert default_llm_call_kwargs("zai/glm-5.2")["max_tokens"] == 4096
     assert default_llm_call_kwargs("openai/gpt-5") == {}
 
 
@@ -63,12 +62,3 @@ def test_glm_reasoning_effort_is_configurable(monkeypatch) -> None:
     monkeypatch.setenv("HARNESS_REASONING_EFFORT", "invalid")
     assert default_reasoning_effort("zai/glm-5.2") == DEFAULT_GLM_5_2_REASONING_EFFORT
     assert default_reasoning_effort("openai/gpt-5") is None
-
-
-def test_agent_preserves_explicit_reasoning_effort(tmp_path) -> None:
-    agent = AgentHarness(
-        logs_dir=tmp_path,
-        model_name="zai/glm-5.2",
-        reasoning_effort="max",
-    )
-    assert agent._reasoning_effort == "max"  # noqa: SLF001

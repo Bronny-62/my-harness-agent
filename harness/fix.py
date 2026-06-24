@@ -13,7 +13,6 @@ from harbor.models.agent.context import AgentContext
 from harness.model_config import (
     default_llm_call_kwargs,
     default_model_info,
-    default_reasoning_effort,
 )
 from harness.review import ReviewDocument, ReviewIssue, ReviewResult, review_task_trace
 from harness.tracer import PersistentTracer
@@ -95,7 +94,6 @@ class FixSubagentRunner:
             model_info=default_model_info(self.model_name),
             api_base=os.getenv("ZAI_API_BASE") or None,
             llm_call_kwargs=default_llm_call_kwargs(self.model_name),
-            reasoning_effort=default_reasoning_effort(self.model_name),
             max_turns=FIX_MAX_TURNS,
             suppress_max_turns_warning=True,
         )

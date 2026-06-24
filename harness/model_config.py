@@ -31,7 +31,11 @@ def default_llm_call_kwargs(model_name: str | None) -> dict[str, Any]:
     """Return safe default per-call limits without changing provider metadata."""
     if model_name not in GLM_5_2_MODEL_NAMES:
         return {}
-    return {"max_tokens": _positive_int_env("HARNESS_LLM_MAX_TOKENS", DEFAULT_GLM_5_2_CALL_MAX_TOKENS)}
+    return {
+        "max_tokens": _positive_int_env("HARNESS_LLM_MAX_TOKENS", DEFAULT_GLM_5_2_CALL_MAX_TOKENS),
+        "reasoning_effort": default_reasoning_effort(model_name),
+        "allowed_openai_params": ["reasoning_effort"],
+    }
 
 
 def default_reasoning_effort(model_name: str | None) -> str | None:

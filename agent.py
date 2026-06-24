@@ -15,7 +15,6 @@ from harness.fix import FixRunResult, FixSubagentRunner
 from harness.model_config import (
     default_llm_call_kwargs,
     default_model_info,
-    default_reasoning_effort,
 )
 from harness.review import review_task_trace
 from harness.snapshot import build_enhanced_instruction
@@ -42,10 +41,6 @@ class AgentHarness(Terminus2):
             default_call_kwargs = default_llm_call_kwargs(model_name)
             if default_call_kwargs:
                 kwargs["llm_call_kwargs"] = default_call_kwargs
-        if kwargs.get("reasoning_effort") is None:
-            reasoning_effort = default_reasoning_effort(model_name)
-            if reasoning_effort is not None:
-                kwargs["reasoning_effort"] = reasoning_effort
         super().__init__(
             logs_dir=logs_dir,
             model_name=model_name,
