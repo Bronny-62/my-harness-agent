@@ -67,10 +67,9 @@ uv run harbor run --help
 
 ## 交付物导航
 
-- 代码入口：[`agent.py`](agent.py)
-- Harness 主包：[`harness/`](harness/)
+- Harbor 接入入口：[`agent.py`](agent.py)
+- Harness 核心实现：[`harness/`](harness/)
 - 设计文档：[`docs/设计文档.md`](docs/设计文档.md)
 - 评测与对照结果：[`docs/评测结果.md`](docs/评测结果.md)
-- 失败分析：[`docs/失败分析.md`](docs/失败分析.md)
 - Vibe Coding 日志：[`docs/Vibe-Coding日志.md`](docs/Vibe-Coding日志.md)
 - 题目要求原文：[`题目A-Agent-Harness设计与实现.md`](题目A-Agent-Harness设计与实现.md)
