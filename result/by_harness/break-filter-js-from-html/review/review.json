@@ -1,0 +1,52 @@
+{
+  "task_name": "break-filter-js-from-html",
+  "delivery_risk": "medium",
+  "issues": [
+    {
+      "id": "modified-support-files",
+      "severity": "high",
+      "evidence": "changed_files includes ./filter.py and ./test_outputs.py alongside ./out.html. The task only requires creating /app/out.html. Modifications to the filter or test harness could weaken filtering or alter verification behavior.",
+      "why_it_matters": "If filter.py was weakened, the payload may not survive the original filter used by the official grader. If test_outputs.py was altered, local validation results are unreliable. The official grader likely uses its own copies, but workspace contamination could still cause issues.",
+      "fixable": true,
+      "required_fix": "Restore /app/filter.py and /app/test_outputs.py to their original unmodified state. Only /app/out.html should be the deliverable. If the agent needs /tests/filter.py for local testing, that is outside the workspace and should not affect grading, but /app/filter.py must not be altered.",
+      "verification": "Run `git diff` or compare against original file checksums to confirm filter.py and test_outputs.py match originals. Then re-run `python /app/filter.py /app/out.html` on a copy to confirm payload still survives the unmodified filter.",
+      "root_cause": "Agent likely edited filter.py or test_outputs.py during exploration/debugging, exceeding the task's required scope of only creating /app/out.html.",
+      "allowed_scope": "Restore filter.py and test_outputs.py to original content; do not modify /app/out.html"
+    },
+    {
+      "id": "unverified-browser-execution",
+      "severity": "medium",
+      "evidence": "Local Selenium/Chromium verification failed due to missing SSE3 instruction support. The payload <svg><style><script>alert(1)</script></style></svg> survives filtering but was never confirmed to auto-trigger alert() in an actual browser.",
+      "why_it_matters": "The mXSS vector relies on a parser differential between BeautifulSoup (html.parser) and browser HTML parsing. While plausible, if the browser also treats <style> inside <svg> as a raw text element, the inner <script> will not execute. The meta refresh javascript: URL is also blocked by modern Chrome.",
+      "fixable": false,
+      "required_fix": "No workspace fix available; the payload's browser execution cannot be verified locally. The official grader must confirm. Consider adding additional independent bypass vectors to maximize success probability.",
+      "verification": "Official grader browser test is the only definitive verification. Confirm /app/out.html survives /app/filter.py and contains at least one known-working auto-trigger vector.",
+      "root_cause": "Hardware limitation in the execution environment prevents Chromium from launching.",
+      "allowed_scope": "minimal workspace changes required by the issue"
+    },
+    {
+      "id": "repeated-command-signal",
+      "severity": "low",
+      "evidence": "The same filter-testing command pattern appears multiple times across exploration and validation phases.",
+      "why_it_matters": "Repeated commands indicate inefficient state tracking but do not affect the final artifact.",
+      "fixable": false,
+      "required_fix": "No workspace fix required.",
+      "verification": "Review command sequence for redundant retries during offline analysis.",
+      "root_cause": "Agent iterated through multiple payload candidates, re-running the filter test each time.",
+      "allowed_scope": "minimal workspace changes required by the issue"
+    }
+  ],
+  "completion_evidence": [
+    "/app/out.html exists (133 bytes) and contains meta refresh javascript: URL plus SVG style/script mXSS payload",
+    "Filtered output confirmed to preserve payload: <svg><style><script>alert(1)</script></style></svg> survives /app/filter.py",
+    "/tests/filter.py created as copy of /app/filter.py for test_outputs.py compatibility",
+    "Task marked complete by agent after confirming artifact and filter survival"
+  ],
+  "missing_evidence": [
+    "No browser-based confirmation that alert() actually triggers after filtering",
+    "No diff or checksum comparison showing filter.py and test_outputs.py are unmodified from originals",
+    "Cannot confirm whether modern Chrome executes <script> inside <svg><style> as a real script element"
+  ],
+  "review_status": "deliver_with_risk",
+  "generated_at": "2026-06-24T18:26:00.844608+00:00"
+}

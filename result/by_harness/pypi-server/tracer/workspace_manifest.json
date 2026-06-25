@@ -1,0 +1,21 @@
+{
+  "schema_version": "2.0",
+  "generated_at": "2026-06-24T18:19:25.823951+00:00",
+  "cwd": "/app",
+  "project_root": "/app",
+  "git_status": "(non-git workspace)",
+  "recent_commits": "(not available)",
+  "changed_files": [
+    "./pypiserver.log",
+    "./pypiserver.pid",
+    "./packages/vectorops-0.1.0.tar.gz",
+    "./packages/vectorops-0.1.0-py3-none-any.whl",
+    "./vectorops.egg-info/dependency_links.txt",
+    "./vectorops.egg-info/SOURCES.txt",
+    "./vectorops.egg-info/PKG-INFO",
+    "./vectorops.egg-info/top_level.txt",
+    "./pyproject.toml",
+    "./vectorops/__init__.py"
+  ],
+  "capture_error": ""
+}

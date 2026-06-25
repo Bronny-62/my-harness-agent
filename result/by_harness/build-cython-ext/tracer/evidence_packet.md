@@ -1,0 +1,167 @@
+# Evidence Packet: build-cython-ext
+
+- task_type: `data`
+- completion_state: `closed_loop`
+
+## Validation Evidence
+- command evidence: pytest
+- command evidence: test
+- command evidence: build
+- observation evidence: passed
+- observation evidence: success
+
+## Changed Files
+- .gitignore
+- .projectile
+- LICENSE.txt
+- README.rst
+- doc/Makefile
+- doc/conf.py
+- doc/ext/docscrape.py
+- doc/ext/docscrape_sphinx.py
+- doc/ext/sphinx_rtd_theme/.gitignore
+- doc/ext/sphinx_rtd_theme/Gemfile
+- doc/ext/sphinx_rtd_theme/Gemfile.lock
+- doc/ext/sphinx_rtd_theme/Gruntfile.js
+- doc/ext/sphinx_rtd_theme/LICENSE
+- doc/ext/sphinx_rtd_theme/MANIFEST.in
+- doc/ext/sphinx_rtd_theme/README.rst
+- doc/ext/sphinx_rtd_theme/bower.json
+- doc/ext/sphinx_rtd_theme/demo_docs/Makefile
+- doc/ext/sphinx_rtd_theme/demo_docs/source/__init__.py
+- doc/ext/sphinx_rtd_theme/demo_docs/source/conf.py
+- doc/ext/sphinx_rtd_theme/demo_docs/source/demo.rst
+- doc/ext/sphinx_rtd_theme/demo_docs/source/index.rst
+- doc/ext/sphinx_rtd_theme/demo_docs/source/list.rst
+- doc/ext/sphinx_rtd_theme/demo_docs/source/static/yi_jing_01_chien.jpg
+- doc/ext/sphinx_rtd_theme/demo_docs/source/test_py_module/__init__.py
+- doc/ext/sphinx_rtd_theme/demo_docs/source/test_py_module/test.py
+- doc/ext/sphinx_rtd_theme/package.json
+- doc/ext/sphinx_rtd_theme/requirements.txt
+- doc/ext/sphinx_rtd_theme/sass/_theme_badge.sass
+- doc/ext/sphinx_rtd_theme/sass/_theme_badge_fa.sass
+- doc/ext/sphinx_rtd_theme/sass/_theme_breadcrumbs.sass
+- doc/ext/sphinx_rtd_theme/sass/_theme_font_awesome_compatability.sass
+- doc/ext/sphinx_rtd_theme/sass/_theme_layout.sass
+- doc/ext/sphinx_rtd_theme/sass/_theme_mathjax.sass
+- doc/ext/sphinx_rtd_theme/sass/_theme_rst.sass
+- doc/ext/sphinx_rtd_theme/sass/_theme_variables.sass
+- doc/ext/sphinx_rtd_theme/sass/badge_only.sass
+- doc/ext/sphinx_rtd_theme/sass/theme.sass
+- doc/ext/sphinx_rtd_theme/screen_desktop.png
+- doc/ext/sphinx_rtd_theme/screen_mobile.png
+- doc/ext/sphinx_rtd_theme/setup.py
+- doc/ext/sphinx_rtd_theme/sphinx_rtd_theme/__init__.py
+- doc/ext/sphinx_rtd_theme/sphinx_rtd_theme/breadcrumbs.html
+- doc/ext/sphinx_rtd_theme/sphinx_rtd_theme/footer.html
+- doc/ext/sphinx_rtd_theme/sphinx_rtd_theme/layout.html
+- doc/ext/sphinx_rtd_theme/sphinx_rtd_theme/layout_old.html
+- doc/ext/sphinx_rtd_theme/sphinx_rtd_theme/search.html
+- doc/ext/sphinx_rtd_theme/sphinx_rtd_theme/searchbox.html
+- doc/ext/sphinx_rtd_theme/sphinx_rtd_theme/static/css/badge_only.css
+- doc/ext/sphinx_rtd_theme/sphinx_rtd_theme/static/css/theme.css
+- doc/ext/sphinx_rtd_theme/sphinx_rtd_theme/static/fonts/FontAwesome.otf
+- doc/ext/sphinx_rtd_theme/sphinx_rtd_theme/static/fonts/fontawesome-webfont.eot
+- doc/ext/sphinx_rtd_theme/sphinx_rtd_theme/static/fonts/fontawesome-webfont.svg
+- doc/ext/sphinx_rtd_theme/sphinx_rtd_theme/static/fonts/fontawesome-webfont.ttf
+- doc/ext/sphinx_rtd_theme/sphinx_rtd_theme/static/fonts/fontawesome-webfont.woff
+- doc/ext/sphinx_rtd_theme/sphinx_rtd_theme/static/js/theme.js
+- doc/ext/sphinx_rtd_theme/sphinx_rtd_theme/theme.conf
+- doc/ext/sphinx_rtd_theme/sphinx_rtd_theme/versions.html
+- doc/index.rst
+- doc/k10_51_ideal.png
+- doc/k10_92_ideal.png
+- doc/k10_92_ideal_small.png
+- doc/make.bat
+- doc/sources/about.rst
+- doc/sources/catalogue/database.rst
+- doc/sources/catalogue/getdb.rst
+- doc/sources/catalogue/identify.rst
+- doc/sources/catalogue/index.rst
+- doc/sources/invariants.rst
+- doc/sources/k10_11_ideal.png
+- doc/sources/overview.rst
+- doc/sources/representations/dtnotation.rst
+- doc/sources/representations/example_gauss_diagram_k10_93.png
+- doc/sources/representations/gausscode.rst
+- doc/sources/representations/gaussdiagram.rst
+- doc/sources/representations/index.rst
+- doc/sources/representations/planardiagram.rst
+- doc/sources/representations/representation.rst
+- doc/sources/spacecurves/colours.png
+- doc/sources/spacecurves/example_knot_projection_9_5.png
+- doc/sources/spacecurves/index.rst
+- doc/sources/spacecurves/knot.rst
+- doc/sources/spacecurves/link.rst
+- doc/sources/spacecurves/openknot.rst
+- doc/sources/spacecurves/p7_q4__torus_knot.png
+- doc/sources/spacecurves/periodiccell.rst
+- doc/sources/spacecurves/random_walk_length_30.png
+- doc/sources/spacecurves/spacecurve.rst
+- doc/sources/spacecurves/torus_hopf_link.png
+- doc/sources/spacecurves/trefoil.png
+- doc/sources/spacecurves/trefoil_few_points.png
+- doc/sources/spacecurves/trefoil_torus_knot.png
+- doc/sources/visualise.rst
+- pyknotid/__init__.py
+- pyknotid/catalogue/__init__.py
+- pyknotid/catalogue/build.py
+- pyknotid/catalogue/converters.py
+- pyknotid/catalogue/database.py
+- pyknotid/catalogue/getdb.py
+- pyknotid/catalogue/identify.py
+- pyknotid/catalogue/improve.py
+- pyknotid/cinvariants.pyx
+- pyknotid/cli/__init__.py
+- pyknotid/cli/analyse_knot_file.py
+- pyknotid/cli/plot_knot.py
+- pyknotid/invariants.py
+- pyknotid/io.py
+- pyknotid/make/__init__.py
+- pyknotid/make/named.py
+- pyknotid/make/periodic_knot.py
+- pyknotid/make/torus.py
+- pyknotid/representations/__init__.py
+- pyknotid/representations/dtnotation.py
+- pyknotid/representations/gausscode.py
+- pyknotid/representations/gaussdiagram.py
+- pyknotid/representations/planardiagram.py
+- pyknotid/representations/representation.py
+- pyknotid/simplify/__init__.py
+- pyknotid/simplify/coctree.pyx
+- pyknotid/simplify/octree.py
+- pyknotid/spacecurves/__init__.py
+- pyknotid/spacecurves/ccomplexity.pyx
+- pyknotid/spacecurves/chelpers.pyx
+- pyknotid/spacecurves/complexity.py
+- pyknotid/spacecurves/geometry.py
+- pyknotid/spacecurves/helpers.py
+- pyknotid/spacecurves/knot.py
+- pyknotid/spacecurves/link.py
+- pyknotid/spacecurves/openknot.py
+- pyknotid/spacecurves/periodic.py
+- pyknotid/spacecurves/periodiccell.py
+- pyknotid/spacecurves/periodicline.py
+- pyknotid/spacecurves/rotation.py
+- pyknotid/spacecurves/setup.py
+- pyknotid/spacecurves/smooth.py
+- pyknotid/spacecurves/spacecurve.py
+- pyknotid/utils.py
+- pyknotid/visualcollection.py
+- pyknotid/visualise.py
+- pyknotid/writhes.py
+- setup.py
+- tests/test_catalogue.py
+- tests/test_knot.py
+- tests/test_random_curves.py
+- tests/test_spacecurve.py
+
+## Guard Findings
+- (none)
+
+## Precheck Suggestions
+- `artifact-exists`: `ls -lh <output-path>`
+- `data-spot-check`: `head -5 <output-path>`
+
+## Open Risks
+- (none)

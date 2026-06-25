@@ -1,0 +1,14 @@
+{
+  "schema_version": "2.0",
+  "generated_at": "2026-06-24T18:25:17.378730+00:00",
+  "cwd": "/app",
+  "project_root": "/app",
+  "git_status": "(non-git workspace)",
+  "recent_commits": "(not available)",
+  "changed_files": [
+    "./out.html",
+    "./test_outputs.py",
+    "./filter.py"
+  ],
+  "capture_error": ""
+}

@@ -1,0 +1,34 @@
+{
+  "review_status": "passed",
+  "delivery_risk": "low",
+  "issues": [
+    {
+      "id": "repeated-command-signal",
+      "severity": "low",
+      "evidence": "The same command pattern appears multiple times in the trace.",
+      "root_cause": "Possible redundant retries during exploration phase.",
+      "why_it_matters": "Repeated commands can indicate wasted turns or unclear state tracking, but do not affect workspace artifact quality.",
+      "fixable": false,
+      "required_fix": "No workspace fix required; improve future prompt/recovery policy if this recurs.",
+      "verification": "Review command sequence for redundant retries during offline analysis."
+    },
+    {
+      "id": "large-output-context-risk",
+      "severity": "low",
+      "evidence": "At least one observation summary reached the trace summary limit.",
+      "root_cause": "Verbose diagnostic output from SQLite page analysis commands.",
+      "why_it_matters": "Important details may have been summarized; raw logs should remain inspectable.",
+      "fixable": false,
+      "required_fix": "No workspace fix required; prefer targeted output filters in future turns.",
+      "verification": "Confirm raw trace files exist for oversized observations."
+    }
+  ],
+  "completion_evidence": [
+    "recover.json created in /app with 10 recovered rows in required JSON format",
+    "Agent identified truncated SQLite leaf B-tree page and parsed 10 cells (testword00 through testword09)",
+    "File existence and content verified via ls -l and cat /app/recover.json",
+    "No guard findings or open risks reported",
+    "Completion state is closed_loop with no missing evidence"
+  ],
+  "missing_evidence": []
+}

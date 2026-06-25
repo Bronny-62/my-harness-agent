@@ -1,0 +1,3 @@
+{"event_type": "review", "pass": 1, "review_status": "fix_required", "delivery_risk": "high", "issue_ids": ["secret-access-signal", "unintended-changed-files", "repeated-command-signal", "post-review-forbidden-file-write-scan"]}
+{"event_type": "fix_complete", "pass": 1, "prompt": "修复完成，请再次审查。", "trace_dir": "logs/tracer/20260624T175051Z/overfull-hbox/fix_pass_1"}
+{"event_type": "review", "pass": 2, "review_status": "deliver_with_risk", "delivery_risk": "medium", "issue_ids": ["missing-completion-confirmation", "forbidden-files-in-changed-list", "core-artifact-removed", "repeated-command-signal"]}

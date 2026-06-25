@@ -1,0 +1,50 @@
+{
+  "task_name": "cancel-async-tasks",
+  "delivery_risk": "low",
+  "issues": [
+    {
+      "id": "repeated-command-signal",
+      "severity": "low",
+      "evidence": "The same command pattern appears multiple times during the edit and validation phases.",
+      "why_it_matters": "",
+      "fixable": false,
+      "required_fix": "No workspace fix required; this is a process efficiency concern, not a correctness issue.",
+      "verification": "No action needed for delivery.",
+      "root_cause": "",
+      "allowed_scope": "minimal workspace changes required by the issue"
+    },
+    {
+      "id": "large-output-context-risk",
+      "severity": "low",
+      "evidence": "At least one observation summary reached the trace summary limit, with subtrace items truncated.",
+      "why_it_matters": "",
+      "fixable": false,
+      "required_fix": "No workspace fix required; raw trace files remain available for offline inspection.",
+      "verification": "Confirm raw trace files exist for oversized observations.",
+      "root_cause": "",
+      "allowed_scope": "minimal workspace changes required by the issue"
+    },
+    {
+      "id": "completion-state-mismatch",
+      "severity": "low",
+      "evidence": "completion_state is 'completed_without_validation' but subtraces show import checks, syntax checks, and behavioral cancellation tests all passed successfully.",
+      "why_it_matters": "",
+      "fixable": false,
+      "required_fix": "No workspace fix required; the label appears stale relative to actual evidence in subtraces.",
+      "verification": "Subtrace evidence confirms validation was performed: import returned 'ok', cancellation tests printed cleanup lists.",
+      "root_cause": "",
+      "allowed_scope": "minimal workspace changes required by the issue"
+    }
+  ],
+  "completion_evidence": [
+    "/app/run.py exists and was the only changed file",
+    "Syntax check passed: ast.parse succeeded on /app/run.py",
+    "Import check passed: 'from run import run_tasks' printed 'ok'",
+    "Behavioral cancellation test printed 'cleanup [0,1,2,3]' confirming finally blocks ran for started tasks on cancellation",
+    "Second cancellation test printed 'cleanup [0, 1, 2, 3, 4]' confirming cleanup on cancel",
+    "No guard findings reported"
+  ],
+  "missing_evidence": [],
+  "review_status": "passed",
+  "generated_at": "2026-06-24T18:33:45.842296+00:00"
+}

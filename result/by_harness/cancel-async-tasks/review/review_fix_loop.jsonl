@@ -1,0 +1,1 @@
+{"event_type": "review", "pass": 1, "review_status": "passed", "delivery_risk": "low", "issue_ids": ["repeated-command-signal", "large-output-context-risk", "completion-state-mismatch"]}
